@@ -1,3 +1,12 @@
+/**
+ * Seller cart estimator — sync, storage, and free-shipping UI.
+ *
+ * On /cart: scrapes per-seller item totals (not shipping-inclusive totals), reads
+ * API payloads from cart_hook_page.js, renders sidebar panel.
+ * On seller/search pages: exposed as globalThis.CartEstimator for content.js.
+ *
+ * Storage: sellerCartTotals, cartEstimatorSettings. See AGENTS.md.
+ */
 (function () {
   'use strict';
 
@@ -87,6 +96,8 @@
     if (!match) return null;
     return { slug: match[1].toLowerCase(), key: match[2] };
   }
+
+  // --- Seller detection (URL, query params, filter banner, DOM links) ---
 
   function getSellerFromLocation(loc) {
     const parsed = parseSellerHref(loc.pathname);
@@ -230,6 +241,8 @@
     /merchandise\s+total\s*[:\s]*\$\s*([\d,]+(?:\.\d{1,2})?)/i,
     /seller\s+total\s*[:\s]*\$\s*([\d,]+(?:\.\d{1,2})?)/i
   ];
+
+  // --- Cart page DOM scraping (prefer item totals; exclude shipping-inclusive lines) ---
 
   function extractItemTotalFromText(text) {
     if (!text) return null;
@@ -777,6 +790,8 @@
     return results;
   }
 
+  // --- Parse cart API JSON from cart_hook_page.js ---
+
   function pickItemTotalFromApiObject(obj) {
     const itemFields = [
       obj.itemTotal,
@@ -1018,6 +1033,8 @@
   async function resetAllSellers() {
     await saveTotals({});
   }
+
+  // --- Free-shipping UI (grid summary, product page, cart sidebar) ---
 
   function formatMoney(amount) {
     return '$' + amount.toFixed(2);
@@ -1346,6 +1363,8 @@
     }
   }
 
+  // --- Add-to-cart click estimates on seller pages ---
+
   function isAddToCartControl(el) {
     if (!el || el.nodeType !== 1) return false;
 
@@ -1511,6 +1530,8 @@
       cartSyncAttempts = MAX_CART_SYNC_ATTEMPTS;
     }
   }
+
+  // --- Cart page: sync loop, API listeners, MutationObserver ---
 
   function scheduleCartPageSync() {
     if (cartSyncDisabled || !isExtensionContextValid() || cartSyncPaused) return;

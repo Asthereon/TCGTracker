@@ -1,9 +1,21 @@
+/**
+ * Cart API hook — runs in the page MAIN world on tcgplayer.com/cart*.
+ *
+ * Patches fetch and XMLHttpRequest to capture cart/marketplace JSON responses,
+ * then forwards payloads to the isolated cart_estimator.js via:
+ *   - hidden #mtg-cart-buffer (textContent = JSON)
+ *   - window.postMessage({ source: 'mtg-cart-hook', payload })
+ *   - CustomEvent 'mtg-cart-hook'
+ *
+ * Must stay minimal: no chrome.* APIs here. See AGENTS.md.
+ */
 (function () {
   'use strict';
 
   if (window.__mtgCartHookInstalled) return;
   window.__mtgCartHookInstalled = true;
 
+  /** Write latest API payload for the extension content script to read. */
   function bufferPayload(payload) {
     try {
       let el = document.getElementById('mtg-cart-buffer');
@@ -31,6 +43,7 @@
     }
   }
 
+  /** URL substrings that indicate cart/shopping-cart API responses worth parsing. */
   function shouldCapture(url) {
     return /marketplace|shoppingcart|\/carts?\/|cartitems|cart-items/i.test(String(url || ''));
   }

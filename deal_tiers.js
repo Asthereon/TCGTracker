@@ -1,3 +1,11 @@
+/**
+ * Deal / price tier logic for comparing lowest listing vs market price.
+ *
+ * Tiers: over, fair, ok, good, steal — thresholds vary by price band (bulk/mid/high)
+ * and user preset (balanced, strict, bulk). No DOM access; used by content.js.
+ *
+ * Globals on globalThis: computeDealInfo, getDealChipStyles, qualifiesForBudget, etc.
+ */
 (function () {
   'use strict';
 
@@ -93,6 +101,7 @@
     return absLabel;
   }
 
+  /** Main entry: classify a listing from market and lowest prices. */
   function computeDealInfo(marketPrice, lowestPrice, preset) {
     const diffPct = ((lowestPrice - marketPrice) / marketPrice) * 100;
     const discountPct = -diffPct;

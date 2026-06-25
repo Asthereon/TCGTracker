@@ -1,3 +1,11 @@
+/**
+ * MTG set name ↔ set code mapping and collection key helpers.
+ *
+ * SETS_MAP maps normalized set names/slugs (from ManaBox, TCGplayer URLs, or page text)
+ * to short set codes used in buildCollectionKey(). Add entries when new sets mismatch.
+ *
+ * Globals: SETS_MAP, normalizeString, resolveSetCode, buildCollectionKey, setsEquivalent
+ */
 const SETS_MAP = Object.freeze({
   "limited edition alpha": "lea",
   "alpha": "lea",
@@ -496,6 +504,7 @@ const SETS_MAP = Object.freeze({
   "ravnica allegiance: guild kits": "gk2"
 });
 
+/** Lowercase, trim, normalize unicode quotes and whitespace for lookup keys. */
 function normalizeString(str) {
   if (!str) return '';
   return String(str)
@@ -513,6 +522,10 @@ function lookupSetName(name) {
   return '';
 }
 
+/**
+ * Resolve a TCGplayer/ManaBox set string to a canonical set code.
+ * Tries direct map lookup, slug variants, colon suffix, and (xxx) parenthetical codes.
+ */
 function resolveSetCode(rawSetNameOrCode) {
   const normalized = normalizeString(rawSetNameOrCode);
   if (!normalized) return '';
@@ -550,6 +563,7 @@ function resolveSetCode(rawSetNameOrCode) {
   return normalized.replace(/-/g, ' ');
 }
 
+/** Storage key for myCollection / pendingOrders: "card name | setcode" (normalized). */
 function buildCollectionKey(cardName, setCode) {
   return `${normalizeString(cardName)} | ${normalizeString(setCode)}`;
 }

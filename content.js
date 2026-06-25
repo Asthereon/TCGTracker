@@ -1,3 +1,12 @@
+/**
+ * MTG Collection Overlay — main content script (TCGplayer product/search/seller pages).
+ *
+ * Orchestrates ownership badges, grid tile coloring, price/deal badges, filter chips,
+ * grid reordering (visible first + next-page tile), and seller cart UI via CartEstimator.
+ *
+ * Loaded after sets_map.js, deal_tiers.js, and cart_estimator.js (see manifest.json).
+ * See AGENTS.md for architecture, selectors, and debugging when TCGplayer changes.
+ */
 (function () {
   'use strict';
 
@@ -29,6 +38,7 @@
   const NEXT_PAGE_PANEL_ID = 'mtg-next-page-panel';
   const NEXT_PAGE_PANEL_CLASS = 'mtg-next-page-panel';
 
+  // --- DOM selectors for product pages (fragile — update when TCGplayer changes) ---
   const TITLE_SELECTORS = [
     '.product-details__name',
     'h1.product-details__name',
@@ -56,6 +66,7 @@
     '[class*="card"] [class*="name"]'
   ];
 
+  // --- Runtime state (debounce, SPA navigation, filter chips) ---
   let debounceTimer = null;
   let retryTimer = null;
   let retryCount = 0;
@@ -101,6 +112,7 @@
     return Date.now() < overlayQuietUntil;
   }
 
+  // --- Page type detection (drives runPageUpdate branching) ---
   function isProductPage() {
     return /\/product\//.test(location.pathname);
   }
@@ -121,6 +133,7 @@
     return (isSearchPage() || isSellerPage()) && !isSellerProductPage();
   }
 
+  // --- Product page: ownership badge + per-card in-cart override ---
   async function getInCartBadgeOverride(variant) {
     if (variant !== 'missing' || !isProductPage()) return null;
     if (!globalThis.CartEstimator) return null;
@@ -186,6 +199,7 @@
     }
   }
 
+  // --- Product page: wrapper under title for badge + free-shipping cart block ---
   function ensureProductToolsWrap(titleEl) {
     let wrap = document.getElementById(PRODUCT_TOOLS_ID);
     if (!wrap && titleEl) {
@@ -242,6 +256,7 @@
     return computeDealInfo(marketPrice, lowestPrice, cachedPriceDealPreset);
   }
 
+  // --- Product / grid scraping: titles, sets, card names, hrefs ---
   function queryFirst(selectors, root) {
     const scope = root || document;
     for (const selector of selectors) {
@@ -477,6 +492,7 @@
     return '';
   }
 
+  // --- Price extraction and deal badges (uses deal_tiers.js) ---
   function parseMoneyFromText(text) {
     if (!text) return null;
     const match = String(text).match(/\$\s*([\d,]+(?:\.\d{1,2})?)/);
@@ -781,6 +797,7 @@
     });
   }
 
+  // --- Collection lookup: map ManaBox keys to page cards ---
   function buildPageSetIndex(collection, pageSetSlug) {
     const byName = new Map();
     const pageCode = resolveSetCode(pageSetSlug);
@@ -895,6 +912,7 @@
     return { type: 'missing', count: 0 };
   }
 
+  // --- Grid discovery: find product links and their tile panel wrappers ---
   function findGridRoot() {
     const candidates = document.querySelectorAll(
       '[class*="search-results"], [class*="searchResults"], [class*="product-grid"], [class*="productGrid"], [class*="seller-inventory"], [class*="sellerInventory"], [class*="inventory"], main, [role="main"]'
@@ -987,6 +1005,7 @@
     panel.appendChild(badge);
   }
 
+  // --- Grid tile styling, visibility filters, and summary chip counts ---
   function applyPanelStyle(panel, status, count, cardName) {
     markOverlayTile(panel);
     panel.classList.add(PANEL_CLASS);
@@ -1221,6 +1240,7 @@
     return tiles;
   }
 
+  // --- Grid layout: visible tiles first, then next-page tile, then hidden ---
   function findTileListParent(tiles) {
     if (!tiles.length) return null;
 
@@ -1354,6 +1374,7 @@
     layoutGridPanels(tiles, nextPanel);
   }
 
+  // --- Injected CSS for tiles, summary bar, product tools, next-page panel ---
   function ensureGridStyles() {
     let style = document.getElementById(STYLE_ID);
     if (!style) {
@@ -1821,6 +1842,7 @@
     updateSummaryChipStates();
   }
 
+  // --- Seller cart UI on grid / search / seller product pages ---
   function removeSearchSummary() {
     const existing = document.getElementById(SUMMARY_ID);
     if (existing) existing.remove();
@@ -2150,6 +2172,7 @@
     });
   }
 
+  // --- Main grid pass: color tiles, inject summary, apply filters + layout ---
   async function colorSearchGrid() {
     try {
       if (isOverlayQuiet()) {
@@ -2288,6 +2311,7 @@
     return badge;
   }
 
+  // --- Product page: inject ownership badge below title ---
   async function injectBadge() {
     if (!isProductPage()) return;
 
@@ -2408,6 +2432,7 @@
     }
   }
 
+  // --- MutationObserver: debounced updates; ignore our own DOM changes ---
   function isOwnedOverlayNode(node) {
     if (!node || node.nodeType !== 1) return false;
     if (node.id === SUMMARY_ID || node.id === BADGE_ID || node.id === PRODUCT_TOOLS_ID || node.id === PRODUCT_CART_ID || node.id === NEXT_PAGE_PANEL_ID || node.id === STYLE_ID || node.id === 'mtg-cart-estimator-styles' || node.id === 'mtg-cart-estimator-panel' || node.id === 'mtg-cart-buffer') return true;
@@ -2522,6 +2547,7 @@
     }, RETRY_INTERVAL_MS);
   }
 
+  // --- Entry: SPA hooks, storage listener, observer, retry loop ---
   function onNavigation() {
     if (location.href === lastUrl) return;
 

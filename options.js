@@ -1,3 +1,9 @@
+/**
+ * Extension options page logic — ManaBox CSV import, presets, cart settings.
+ *
+ * Writes myCollection, collectionMeta, priceDealPreset, cartEstimatorSettings,
+ * and manages pending order / cart estimate clears. UI in options.html.
+ */
 (function () {
   'use strict';
 
@@ -54,6 +60,7 @@
     statusEl.className = 'visible ' + type;
   }
 
+  /** RFC-style CSV parser with quoted fields; returns array of row arrays. */
   function parseCsvRows(text) {
     const rows = [];
     let row = [];

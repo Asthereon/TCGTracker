@@ -1,3 +1,11 @@
+/**
+ * TCGplayer order history scanner — builds pendingOrders from visible order rows.
+ *
+ * Injected toolbar on /myaccount/orderhistory lets users merge scanned lines into
+ * chrome.storage.local pendingOrders (yellow "ordered" badges on TCGplayer).
+ *
+ * Depends on sets_map.js for resolveSetCode / buildCollectionKey.
+ */
 (function () {
   'use strict';
 
@@ -11,6 +19,7 @@
     return /\/myaccount\/orderhistory/i.test(location.pathname);
   }
 
+  /** Parse one order table row into card name, set code, and quantity. */
   function parseOrderRow(row) {
     const link = row.querySelector('a[href*="/magic/"]');
     if (!link) return null;
