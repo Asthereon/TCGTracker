@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MTG Collection Overlay — Options</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 32px 24px;
+      color: #1a1a1a;
+      background: #f8f9fa;
+      line-height: 1.5;
+    }
+
+    h1 {
+      font-size: 1.5rem;
+      margin: 0 0 8px;
+      color: #111;
+    }
+
+    .subtitle {
+      color: #555;
+      margin: 0 0 24px;
+      font-size: 0.95rem;
+    }
+
+    .card {
+      background: #fff;
+      border: 1px solid #dee2e6;
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 8px;
+      font-size: 0.9rem;
+    }
+
+    input[type="file"] {
+      width: 100%;
+      padding: 8px;
+      border: 1px dashed #adb5bd;
+      border-radius: 6px;
+      background: #f8f9fa;
+      cursor: pointer;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      cursor: pointer;
+      border: 1px solid transparent;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    #import-btn {
+      background: #28a745;
+      color: #fff;
+      border-color: #28a745;
+    }
+
+    #import-btn:hover:not(:disabled) {
+      background: #218838;
+    }
+
+    #clear-btn {
+      background: #fff;
+      color: #dc3545;
+      border-color: #dc3545;
+    }
+
+    #clear-btn:hover:not(:disabled) {
+      background: #fff5f5;
+    }
+
+    #status {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      display: none;
+    }
+
+    #status.visible {
+      display: block;
+    }
+
+    #status.success {
+      background: #d4edda;
+      border: 1px solid #28a745;
+      color: #155724;
+    }
+
+    #status.error {
+      background: #f8d7da;
+      border: 1px solid #dc3545;
+      color: #721c24;
+    }
+
+    #status.info {
+      background: #d1ecf1;
+      border: 1px solid #17a2b8;
+      color: #0c5460;
+    }
+
+    #orders-status {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      display: none;
+    }
+
+    #orders-status.visible {
+      display: block;
+    }
+
+    #orders-status.success {
+      background: #fef9c3;
+      border: 1px solid #eab308;
+      color: #854d0e;
+    }
+
+    #orders-status.error {
+      background: #f8d7da;
+      border: 1px solid #dc3545;
+      color: #721c24;
+    }
+
+    #orders-status.info {
+      background: #d1ecf1;
+      border: 1px solid #17a2b8;
+      color: #0c5460;
+    }
+
+    .meta {
+      margin-top: 12px;
+      font-size: 0.85rem;
+      color: #666;
+    }
+
+    .meta dt {
+      font-weight: 600;
+      display: inline;
+    }
+
+    .meta dd {
+      display: inline;
+      margin: 0 16px 0 4px;
+    }
+
+    ol {
+      margin: 0;
+      padding-left: 20px;
+      color: #444;
+      font-size: 0.9rem;
+    }
+
+    ol li {
+      margin-bottom: 6px;
+    }
+
+    .preset-options {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .preset-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid #dee2e6;
+      border-radius: 8px;
+      background: #f8f9fa;
+      cursor: pointer;
+    }
+
+    .preset-option:has(input:checked) {
+      border-color: #28a745;
+      background: #f0fdf4;
+    }
+
+    .preset-option input {
+      margin-top: 3px;
+    }
+
+    .preset-option strong {
+      display: block;
+      font-size: 0.92rem;
+      margin-bottom: 2px;
+    }
+
+    .preset-option span {
+      display: block;
+      font-size: 0.85rem;
+      color: #555;
+      font-weight: 400;
+    }
+  </style>
+</head>
+<body>
+  <h1>MTG Collection Overlay</h1>
+  <p class="subtitle">Import your ManaBox collection CSV to enable ownership badges on TCGplayer product pages.</p>
+
+  <div class="card">
+    <h2 style="margin: 0 0 12px; font-size: 1.1rem;">How to export from ManaBox</h2>
+    <ol>
+      <li>Open the ManaBox app and go to your Collection tab.</li>
+      <li>Tap the menu (top right) and choose Export.</li>
+      <li>Save the CSV file and upload it below.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <label for="csv-file">ManaBox CSV file</label>
+    <input type="file" id="csv-file" accept=".csv,text/csv">
+    <div class="actions">
+      <button type="button" id="import-btn" disabled>Import Collection</button>
+      <button type="button" id="clear-btn">Clear Collection</button>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <dl class="meta" id="meta" hidden>
+      <dt>Unique cards:</dt><dd id="meta-keys">—</dd>
+      <dt>Total copies:</dt><dd id="meta-copies">—</dd>
+      <dt>Rows processed:</dt><dd id="meta-rows">—</dd>
+      <dt>Last import:</dt><dd id="meta-date">—</dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h2 style="margin: 0 0 12px; font-size: 1.1rem;">Pending orders</h2>
+    <p style="margin: 0 0 12px; color: #555; font-size: 0.9rem;">
+      Scan your TCGplayer order history page to temporarily mark cards you ordered but do not own yet with a yellow badge.
+    </p>
+    <div class="actions">
+      <button type="button" id="clear-orders-btn">Clear Ordered List</button>
+    </div>
+    <div id="orders-status" role="status" aria-live="polite"></div>
+    <dl class="meta" id="orders-meta" hidden>
+      <dt>Unique ordered entries:</dt><dd id="orders-meta-keys">—</dd>
+      <dt>Total ordered copies:</dt><dd id="orders-meta-copies">—</dd>
+      <dt>Not in collection:</dt><dd id="orders-meta-pending">—</dd>
+      <dt>Last scan:</dt><dd id="orders-meta-date">—</dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h2 style="margin: 0 0 12px; font-size: 1.1rem;">Deal rating preset</h2>
+    <p style="margin: 0 0 12px; color: #555; font-size: 0.9rem;">
+      Controls how price badges are rated on TCGplayer search, seller, and product pages. Balanced is a good default for most buyers.
+    </p>
+    <div class="preset-options" id="deal-preset-options">
+      <label class="preset-option">
+        <input type="radio" name="deal-preset" value="balanced" checked>
+        <div>
+          <strong>Balanced</strong>
+          <span>Mix of percent-off and dollar savings across bulk, mid, and high-price cards.</span>
+        </div>
+      </label>
+      <label class="preset-option">
+        <input type="radio" name="deal-preset" value="strict">
+        <div>
+          <strong>Strict</strong>
+          <span>Fewer highlights — only stronger discounts qualify as GOOD or STEAL.</span>
+        </div>
+      </label>
+      <label class="preset-option">
+        <input type="radio" name="deal-preset" value="bulk">
+        <div>
+          <strong>Bulk buyer</strong>
+          <span>More forgiving on cheap cards under $1 where small savings matter.</span>
+        </div>
+      </label>
+    </div>
+    <div id="preset-status" role="status" aria-live="polite" style="margin-top: 12px; font-size: 0.85rem; color: #666; display: none;"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin: 0 0 12px; font-size: 1.1rem;">Free shipping estimate</h2>
+    <p style="margin: 0 0 12px; color: #555; font-size: 0.9rem;">
+      Track progress toward a seller&apos;s free-shipping minimum on seller pages. Opens your cart to resync totals; estimates persist until you reset them.
+    </p>
+    <label for="shipping-min">Free shipping minimum ($)</label>
+    <input type="number" id="shipping-min" min="0" step="0.01" value="5" style="width: 100%; padding: 8px; margin-top: 6px; border: 1px solid #dee2e6; border-radius: 6px;">
+    <div class="actions" style="margin-top: 14px;">
+      <button type="button" id="save-shipping-min-btn">Save minimum</button>
+      <button type="button" id="reset-cart-estimates-btn">Reset all cart estimates</button>
+    </div>
+    <div id="cart-estimator-status" role="status" aria-live="polite" style="margin-top: 12px; font-size: 0.85rem; color: #666; display: none;"></div>
+    <dl class="meta" id="cart-estimator-meta" hidden>
+      <dt>Sellers tracked:</dt><dd id="cart-estimator-sellers">—</dd>
+      <dt>Combined estimate:</dt><dd id="cart-estimator-total">—</dd>
+    </dl>
+  </div>
+
+  <script src="sets_map.js"></script>
+  <script src="deal_tiers.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

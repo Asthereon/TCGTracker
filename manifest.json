@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "MTG Collection Overlay",
+  "version": "1.7.1",
+  "description": "Cross-reference your ManaBox collection against TCGplayer product pages.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "*://*.tcgplayer.com/*"
+  ],
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.tcgplayer.com/product/*",
+        "*://*.tcgplayer.com/search/*",
+        "*://*.tcgplayer.com/sellers/*"
+      ],
+      "js": ["sets_map.js", "deal_tiers.js", "cart_estimator.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.tcgplayer.com/cart*"
+      ],
+      "js": ["cart_hook_page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.tcgplayer.com/cart*"
+      ],
+      "js": ["cart_estimator.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://store.tcgplayer.com/myaccount/orderhistory*",
+        "*://*.tcgplayer.com/myaccount/orderhistory*"
+      ],
+      "js": ["sets_map.js", "orders.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
