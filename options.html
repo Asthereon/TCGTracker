@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- MTG Collection Overlay — extension options (paired with options.js). -->
+<!-- ManaMatch — extension options (paired with options.js). -->
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MTG Collection Overlay — Options</title>
+  <title>ManaMatch — Options</title>
   <style>
     * {
       box-sizing: border-box;
@@ -222,11 +222,120 @@
       color: #555;
       font-weight: 400;
     }
+
+    .settings-section-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      margin: 18px 0 8px;
+      color: #333;
+    }
+
+    .settings-section-title:first-child {
+      margin-top: 0;
+    }
+
+    .toggle-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 8px 10px;
+      border: 1px solid #e9ecef;
+      border-radius: 8px;
+      background: #fafbfc;
+      cursor: pointer;
+      font-size: 0.88rem;
+    }
+
+    .toggle-row input {
+      margin-top: 3px;
+    }
+
+    .toggle-row strong {
+      display: block;
+      font-size: 0.9rem;
+    }
+
+    .toggle-row span {
+      display: block;
+      color: #666;
+      font-weight: 400;
+      font-size: 0.82rem;
+      margin-top: 2px;
+    }
+
+    .color-grid {
+      display: grid;
+      gap: 12px;
+    }
+
+    .color-group {
+      border: 1px solid #e9ecef;
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #fafbfc;
+    }
+
+    .color-group legend {
+      font-weight: 700;
+      font-size: 0.88rem;
+      padding: 0 4px;
+    }
+
+    .color-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 8px;
+      font-size: 0.85rem;
+    }
+
+    .color-row input[type="color"] {
+      width: 44px;
+      height: 32px;
+      padding: 0;
+      border: 1px solid #ced4da;
+      border-radius: 6px;
+      cursor: pointer;
+      background: none;
+    }
+
+    .budget-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .budget-grid label {
+      font-weight: 500;
+      font-size: 0.85rem;
+      margin-bottom: 4px;
+    }
+
+    .budget-grid input {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid #dee2e6;
+      border-radius: 6px;
+    }
+
+    #extension-settings-status {
+      margin-top: 12px;
+      font-size: 0.85rem;
+      color: #666;
+      display: none;
+    }
   </style>
 </head>
 <body>
-  <h1>MTG Collection Overlay</h1>
-  <p class="subtitle">Import your ManaBox collection CSV to enable ownership badges on TCGplayer product pages.</p>
+  <h1>ManaMatch</h1>
+  <p class="subtitle">Match your MTG collection, deals, and cart on TCGplayer. Import a CSV and tune preferences below.</p>
 
   <div class="card">
     <h2 style="margin: 0 0 12px; font-size: 1.1rem;">How to export from ManaBox</h2>
@@ -268,6 +377,79 @@
       <dt>Not in collection:</dt><dd id="orders-meta-pending">—</dd>
       <dt>Last scan:</dt><dd id="orders-meta-date">—</dd>
     </dl>
+  </div>
+
+  <div class="card">
+    <h2 style="margin: 0 0 12px; font-size: 1.1rem;">Display &amp; behavior</h2>
+    <p style="margin: 0 0 12px; color: #555; font-size: 0.9rem;">
+      Turn features on or off, set default grid filters, colors, and budget-deal thresholds. Reload open TCGplayer tabs after saving.
+    </p>
+
+    <div class="settings-section-title">Features</div>
+    <div class="toggle-grid" id="feature-toggles">
+      <label class="toggle-row"><input type="checkbox" data-feature="collectionOverlay" checked><div><strong>Collection overlay</strong><span>Owned / missing / ordered colors and badges</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-feature="priceBadges" checked><div><strong>Price badges</strong><span>Deal tiers on grid tiles and product pages</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-feature="cartEstimator" checked><div><strong>Cart &amp; free shipping</strong><span>Per-seller cart totals and progress bars</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-feature="inCartBadge" checked><div><strong>In-cart product badge</strong><span>Gray badge when this exact card is in your cart</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-feature="budgetStars" checked><div><strong>Budget steal stars</strong><span>Highlight cheap missing cards that are steals</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-feature="gridReorder" checked><div><strong>Move visible cards first</strong><span>Push filtered-out tiles to the end of the grid</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-feature="nextPagePanel" checked><div><strong>Next page tile</strong><span>Shortcut panel after the last visible search result</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-feature="orderHistoryScanner" checked><div><strong>Order history scanner</strong><span>Toolbar on TCGplayer order history pages</span></div></label>
+    </div>
+
+    <div class="settings-section-title">Display options</div>
+    <div class="toggle-grid">
+      <label class="toggle-row"><input type="checkbox" data-display="showGridSummary" checked><div><strong>Grid summary bar</strong><span>Filter chips above search / seller inventory</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-display="showPriceOnProductBadge" checked><div><strong>Price on product badge</strong><span>Deal chip under the ownership badge</span></div></label>
+      <label class="toggle-row"><input type="checkbox" data-display="fadeHiddenGridTiles" checked><div><strong>Fade hidden tiles</strong><span>When off, filtered cards are fully hidden instead of faded</span></div></label>
+    </div>
+
+    <div class="settings-section-title">Default grid filters</div>
+    <p style="margin: 0 0 8px; color: #666; font-size: 0.85rem;">Applied when you open a new search or seller page.</p>
+    <div class="toggle-grid" id="default-filter-toggles">
+      <label class="toggle-row"><input type="checkbox" data-default-filter="owned" checked><div><strong>Show owned</strong></div></label>
+      <label class="toggle-row"><input type="checkbox" data-default-filter="ordered" checked><div><strong>Show ordered</strong></div></label>
+      <label class="toggle-row"><input type="checkbox" data-default-filter="missing" checked><div><strong>Show missing</strong></div></label>
+      <label class="toggle-row"><input type="checkbox" data-default-filter="dealsOnly"><div><strong>Deals only (default on)</strong></div></label>
+      <label class="toggle-row"><input type="checkbox" data-default-filter="stealsOnly"><div><strong>Steals only (default on)</strong></div></label>
+      <label class="toggle-row"><input type="checkbox" data-default-filter="budgetOnly"><div><strong>Budget deals only (default on)</strong></div></label>
+    </div>
+
+    <div class="settings-section-title">Tile colors</div>
+    <div class="color-grid">
+      <fieldset class="color-group"><legend>Owned</legend>
+        <div class="color-row">Background <input type="color" data-color="owned-bg" value="#dcfce7"></div>
+        <div class="color-row">Border <input type="color" data-color="owned-border" value="#22c55e"></div>
+        <div class="color-row">Accent <input type="color" data-color="owned-accent" value="#16a34a"></div>
+      </fieldset>
+      <fieldset class="color-group"><legend>Missing</legend>
+        <div class="color-row">Background <input type="color" data-color="missing-bg" value="#fee2e2"></div>
+        <div class="color-row">Border <input type="color" data-color="missing-border" value="#ef4444"></div>
+        <div class="color-row">Accent <input type="color" data-color="missing-accent" value="#dc2626"></div>
+      </fieldset>
+      <fieldset class="color-group"><legend>Ordered</legend>
+        <div class="color-row">Background <input type="color" data-color="ordered-bg" value="#fef9c3"></div>
+        <div class="color-row">Border <input type="color" data-color="ordered-border" value="#eab308"></div>
+        <div class="color-row">Accent <input type="color" data-color="ordered-accent" value="#ca8a04"></div>
+      </fieldset>
+    </div>
+
+    <div class="settings-section-title">Budget deal ceilings ($)</div>
+    <p style="margin: 0 0 8px; color: #666; font-size: 0.85rem;">Max listing price to qualify as a &quot;budget&quot; deal by rarity.</p>
+    <div class="budget-grid">
+      <div><label for="budget-mythic">Mythic</label><input type="number" id="budget-mythic" min="0" step="0.01" value="0.25"></div>
+      <div><label for="budget-rare">Rare</label><input type="number" id="budget-rare" min="0" step="0.01" value="0.25"></div>
+      <div><label for="budget-uncommon">Uncommon</label><input type="number" id="budget-uncommon" min="0" step="0.01" value="0.10"></div>
+      <div><label for="budget-common">Common</label><input type="number" id="budget-common" min="0" step="0.01" value="0.05"></div>
+      <div><label for="budget-token">Token</label><input type="number" id="budget-token" min="0" step="0.01" value="0.10"></div>
+      <div><label for="budget-land">Land</label><input type="number" id="budget-land" min="0" step="0.01" value="0.05"></div>
+    </div>
+
+    <div class="actions" style="margin-top: 16px;">
+      <button type="button" id="save-extension-settings-btn">Save preferences</button>
+      <button type="button" id="reset-extension-settings-btn">Reset to defaults</button>
+    </div>
+    <div id="extension-settings-status" role="status" aria-live="polite"></div>
   </div>
 
   <div class="card">
@@ -319,8 +501,10 @@
     </dl>
   </div>
 
-  <script src="sets_map.js"></script>
-  <script src="deal_tiers.js"></script>
-  <script src="options.js"></script>
+  <script src="dist/shared.js"></script>
+  <script src="dist/sets_map.js"></script>
+  <script src="dist/deal_tiers.js"></script>
+  <script src="dist/extension_settings.js"></script>
+  <script src="dist/options.js"></script>
 </body>
 </html>

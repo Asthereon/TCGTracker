@@ -22,6 +22,9 @@
   const resetCartEstimatesBtn = document.getElementById('reset-cart-estimates-btn');
   const cartEstimatorStatusEl = document.getElementById('cart-estimator-status');
   const cartEstimatorMetaEl = document.getElementById('cart-estimator-meta');
+  const extensionSettingsStatusEl = document.getElementById('extension-settings-status');
+  const saveExtensionSettingsBtn = document.getElementById('save-extension-settings-btn');
+  const resetExtensionSettingsBtn = document.getElementById('reset-extension-settings-btn');
 
   let selectedFile = null;
 
@@ -51,9 +54,141 @@
   loadPendingOrdersMeta();
   loadDealPreset();
   loadCartEstimatorSettings();
+  loadExtensionSettingsUi();
 
   saveShippingMinBtn.addEventListener('click', saveShippingMinimum);
   resetCartEstimatesBtn.addEventListener('click', resetAllCartEstimates);
+  saveExtensionSettingsBtn.addEventListener('click', saveExtensionSettingsFromForm);
+  resetExtensionSettingsBtn.addEventListener('click', resetExtensionSettingsFromForm);
+
+  function showExtensionSettingsStatus(message) {
+    extensionSettingsStatusEl.textContent = message;
+    extensionSettingsStatusEl.style.display = 'block';
+  }
+
+  function populateExtensionSettingsForm(settings) {
+    document.querySelectorAll('[data-feature]').forEach((input) => {
+      const key = input.getAttribute('data-feature');
+      input.checked = settings.features[key] !== false;
+    });
+    document.querySelectorAll('[data-display]').forEach((input) => {
+      const key = input.getAttribute('data-display');
+      input.checked = settings.display[key] !== false;
+    });
+    document.querySelectorAll('[data-default-filter]').forEach((input) => {
+      const key = input.getAttribute('data-default-filter');
+      input.checked = !!settings.defaultFilters[key];
+    });
+
+    const colorMap = {
+      'owned-bg': settings.colors.owned.bg,
+      'owned-border': settings.colors.owned.border,
+      'owned-accent': settings.colors.owned.accent,
+      'missing-bg': settings.colors.missing.bg,
+      'missing-border': settings.colors.missing.border,
+      'missing-accent': settings.colors.missing.accent,
+      'ordered-bg': settings.colors.ordered.bg,
+      'ordered-border': settings.colors.ordered.border,
+      'ordered-accent': settings.colors.ordered.accent
+    };
+    document.querySelectorAll('[data-color]').forEach((input) => {
+      const key = input.getAttribute('data-color');
+      if (colorMap[key]) input.value = colorMap[key];
+    });
+
+    document.getElementById('budget-mythic').value = settings.budgetCeilings.mythic;
+    document.getElementById('budget-rare').value = settings.budgetCeilings.rare;
+    document.getElementById('budget-uncommon').value = settings.budgetCeilings.uncommon;
+    document.getElementById('budget-common').value = settings.budgetCeilings.common;
+    document.getElementById('budget-token').value = settings.budgetCeilings.token;
+    document.getElementById('budget-land').value = settings.budgetCeilings.land;
+  }
+
+  function collectExtensionSettingsFromForm() {
+    const features = {};
+    document.querySelectorAll('[data-feature]').forEach((input) => {
+      features[input.getAttribute('data-feature')] = input.checked;
+    });
+
+    const display = {};
+    document.querySelectorAll('[data-display]').forEach((input) => {
+      display[input.getAttribute('data-display')] = input.checked;
+    });
+
+    const defaultFilters = { priceTier: { over: true, fair: true, ok: true, good: true, steal: true } };
+    document.querySelectorAll('[data-default-filter]').forEach((input) => {
+      defaultFilters[input.getAttribute('data-default-filter')] = input.checked;
+    });
+
+    const colors = {
+      owned: {
+        bg: document.querySelector('[data-color="owned-bg"]').value,
+        border: document.querySelector('[data-color="owned-border"]').value,
+        accent: document.querySelector('[data-color="owned-accent"]').value
+      },
+      missing: {
+        bg: document.querySelector('[data-color="missing-bg"]').value,
+        border: document.querySelector('[data-color="missing-border"]').value,
+        accent: document.querySelector('[data-color="missing-accent"]').value
+      },
+      ordered: {
+        bg: document.querySelector('[data-color="ordered-bg"]').value,
+        border: document.querySelector('[data-color="ordered-border"]').value,
+        accent: document.querySelector('[data-color="ordered-accent"]').value
+      },
+      incart: ExtensionSettings.DEFAULTS.colors.incart
+    };
+
+    const budgetCeilings = {
+      mythic: parseFloat(document.getElementById('budget-mythic').value),
+      rare: parseFloat(document.getElementById('budget-rare').value),
+      uncommon: parseFloat(document.getElementById('budget-uncommon').value),
+      common: parseFloat(document.getElementById('budget-common').value),
+      token: parseFloat(document.getElementById('budget-token').value),
+      land: parseFloat(document.getElementById('budget-land').value)
+    };
+
+    Object.keys(budgetCeilings).forEach((key) => {
+      if (!Number.isFinite(budgetCeilings[key]) || budgetCeilings[key] < 0) {
+        throw new Error('Budget ceiling values must be zero or positive numbers.');
+      }
+    });
+
+    return { features, display, defaultFilters, colors, budgetCeilings };
+  }
+
+  async function loadExtensionSettingsUi() {
+    try {
+      const settings = await ExtensionSettings.loadExtensionSettings();
+      globalThis.__mtgExtensionSettings = settings;
+      populateExtensionSettingsForm(settings);
+    } catch (err) {
+      console.warn('[ManaMatch] Could not load extension settings:', err);
+    }
+  }
+
+  async function saveExtensionSettingsFromForm() {
+    try {
+      const partial = collectExtensionSettingsFromForm();
+      const saved = await ExtensionSettings.saveExtensionSettings(partial);
+      globalThis.__mtgExtensionSettings = saved;
+      showExtensionSettingsStatus('Preferences saved. Reload open TCGplayer tabs to apply.');
+    } catch (err) {
+      showExtensionSettingsStatus(err.message || 'Could not save preferences.');
+    }
+  }
+
+  async function resetExtensionSettingsFromForm() {
+    if (!confirm('Reset all display and behavior preferences to defaults?')) return;
+    try {
+      const defaults = await ExtensionSettings.resetExtensionSettings();
+      globalThis.__mtgExtensionSettings = defaults;
+      populateExtensionSettingsForm(defaults);
+      showExtensionSettingsStatus('Preferences reset to defaults. Reload open TCGplayer tabs to apply.');
+    } catch (err) {
+      showExtensionSettingsStatus('Could not reset preferences.');
+    }
+  }
 
   function showStatus(message, type) {
     statusEl.textContent = message;
@@ -194,7 +329,7 @@
         totalCopies += quantity;
       } catch (rowErr) {
         skippedRows++;
-        console.warn('[MTG Overlay] Skipped CSV row', i + 1, rowErr);
+        console.warn('[ManaMatch] Skipped CSV row', i + 1, rowErr);
       }
     }
 
@@ -292,7 +427,7 @@
         showOrdersStatus('Pending orders loaded from your last order history scan.', 'info');
       }
     } catch (err) {
-      console.warn('[MTG Overlay] Could not load pending orders meta:', err);
+      console.warn('[ManaMatch] Could not load pending orders meta:', err);
     }
   }
 
@@ -312,7 +447,7 @@
         showStatus('Collection loaded from previous import.', 'info');
       }
     } catch (err) {
-      console.warn('[MTG Overlay] Could not load collection meta:', err);
+      console.warn('[ManaMatch] Could not load collection meta:', err);
     }
   }
 
@@ -331,24 +466,24 @@
 
   async function loadDealPreset() {
     try {
-      const data = await chrome.storage.local.get('priceDealPreset');
-      const preset = data.priceDealPreset || 'balanced';
+      const settings = await ExtensionSettings.loadExtensionSettings();
+      const preset = settings.dealPreset || 'balanced';
       presetInputs.forEach((input) => {
         input.checked = input.value === preset;
       });
     } catch (err) {
-      console.warn('[MTG Overlay] Could not load deal preset:', err);
+      console.warn('[ManaMatch] Could not load deal preset:', err);
     }
   }
 
   async function saveDealPreset(preset) {
     try {
-      await chrome.storage.local.set({ priceDealPreset: preset });
+      await ExtensionSettings.saveExtensionSettings({ dealPreset: preset });
       const label = (globalThis.DEAL_PRESET_LABELS && globalThis.DEAL_PRESET_LABELS[preset]) || preset;
       showPresetStatus('Saved: ' + label + '. Reload open TCGplayer tabs to apply immediately.');
     } catch (err) {
       showPresetStatus('Could not save deal preset.');
-      console.warn('[MTG Overlay] Could not save deal preset:', err);
+      console.warn('[ManaMatch] Could not save deal preset:', err);
     }
   }
 
@@ -364,7 +499,7 @@
       shippingMinInput.value = String(settings.freeShippingMin ?? 5);
       updateCartEstimatorMetaDisplay(data.sellerCartTotals || {});
     } catch (err) {
-      console.warn('[MTG Overlay] Could not load cart estimator settings:', err);
+      console.warn('[ManaMatch] Could not load cart estimator settings:', err);
     }
   }
 
@@ -390,7 +525,7 @@
       showCartEstimatorStatus('Saved free shipping minimum: $' + value.toFixed(2) + '.');
     } catch (err) {
       showCartEstimatorStatus('Could not save shipping minimum.');
-      console.warn('[MTG Overlay] Could not save cart estimator settings:', err);
+      console.warn('[ManaMatch] Could not save cart estimator settings:', err);
     }
   }
 
@@ -405,7 +540,7 @@
       showCartEstimatorStatus('All cart estimates cleared.');
     } catch (err) {
       showCartEstimatorStatus('Could not reset cart estimates.');
-      console.warn('[MTG Overlay] Could not reset cart estimates:', err);
+      console.warn('[ManaMatch] Could not reset cart estimates:', err);
     }
   }
 })();

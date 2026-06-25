@@ -57,13 +57,24 @@
     return { cardName, setCode, setSlug, setName, quantity };
   }
 
+  /** Stable id for a scanned order line (dedupe on re-scan). */
+  function buildOrderRowId(row, parsed) {
+    const orderWrap = row.closest('.orderWrap');
+    const orderHeading =
+      orderWrap?.querySelector('.orderNumber, [class*="orderNumber"], h2, h3')?.textContent?.trim() || '';
+    const link = row.querySelector('a[href*="/magic/"]');
+    const href = link?.getAttribute('href') || '';
+    return [orderHeading, href, parsed.cardName, parsed.setCode, String(parsed.quantity)].join('::');
+  }
+
   function parseVisibleOrders() {
     const rows = document.querySelectorAll('.orderWrap table.orderTable tbody tr, .orderWrap table[data-aid*="ordertable"] tbody tr');
     const items = [];
 
     rows.forEach((row) => {
       const parsed = parseOrderRow(row);
-      if (parsed) items.push(parsed);
+      if (!parsed) return;
+      items.push({ ...parsed, rowId: buildOrderRowId(row, parsed) });
     });
 
     return items;
@@ -73,8 +84,22 @@
     const data = await chrome.storage.local.get(['pendingOrders', 'pendingOrdersMeta', 'myCollection']);
     const map = merge && data.pendingOrders ? { ...data.pendingOrders } : {};
     const collection = data.myCollection || {};
+    const priorRowIds = new Set(
+      merge && Array.isArray(data.pendingOrdersMeta?.scannedRowIds)
+        ? data.pendingOrdersMeta.scannedRowIds
+        : []
+    );
+    const scannedRowIds = merge ? new Set(priorRowIds) : new Set();
+    let newLineCount = 0;
 
     newItems.forEach((item) => {
+      if (merge && item.rowId && priorRowIds.has(item.rowId)) {
+        return;
+      }
+      if (item.rowId) {
+        scannedRowIds.add(item.rowId);
+      }
+      newLineCount++;
       const key = buildCollectionKey(item.cardName, item.setCode);
       map[key] = (map[key] || 0) + item.quantity;
     });
@@ -94,11 +119,13 @@
         uniqueKeys,
         totalCopies,
         lastScanCount: newItems.length,
+        newLineCount,
+        scannedRowIds: [...scannedRowIds],
         notInCollection
       }
     });
 
-    return { uniqueKeys, totalCopies, lastScanCount: newItems.length, notInCollection };
+    return { uniqueKeys, totalCopies, lastScanCount: newItems.length, newLineCount, notInCollection };
   }
 
   function ensureStyles() {
@@ -182,21 +209,46 @@
 
     const bar = document.createElement('div');
     bar.id = BAR_ID;
-    bar.innerHTML =
-      '<div class="mtg-order-scan-panel">' +
-      '<div class="mtg-order-scan-title">MTG Collection Overlay</div>' +
-      '<div class="mtg-order-scan-desc">Scan the orders currently shown on this page and mark cards you ordered but do not own yet with a yellow badge on TCGplayer.</div>' +
-      '<div class="mtg-order-scan-actions">' +
-      '<button type="button" id="' + BTN_ID + '">Scan visible orders</button>' +
-      '<button type="button" id="' + CLEAR_BTN_ID + '">Clear ordered list</button>' +
-      '</div>' +
-      '<div id="' + STATUS_ID + '"></div>' +
-      '</div>';
 
+    const panel = document.createElement('div');
+    panel.className = 'mtg-order-scan-panel';
+
+    const title = document.createElement('div');
+    title.className = 'mtg-order-scan-title';
+    title.textContent = 'ManaMatch';
+
+    const desc = document.createElement('div');
+    desc.className = 'mtg-order-scan-desc';
+    desc.textContent =
+      'Scan the orders currently shown on this page and mark cards you ordered but do not own yet with a yellow badge on TCGplayer.';
+
+    const actions = document.createElement('div');
+    actions.className = 'mtg-order-scan-actions';
+
+    const scanBtn = document.createElement('button');
+    scanBtn.type = 'button';
+    scanBtn.id = BTN_ID;
+    scanBtn.textContent = 'Scan visible orders';
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.id = CLEAR_BTN_ID;
+    clearBtn.textContent = 'Clear ordered list';
+
+    const status = document.createElement('div');
+    status.id = STATUS_ID;
+
+    actions.appendChild(scanBtn);
+    actions.appendChild(clearBtn);
+    panel.appendChild(title);
+    panel.appendChild(desc);
+    panel.appendChild(actions);
+    panel.appendChild(status);
+    bar.appendChild(panel);
     document.body.appendChild(bar);
 
-    document.getElementById(BTN_ID).addEventListener('click', handleScan);
-    document.getElementById(CLEAR_BTN_ID).addEventListener('click', handleClear);
+    scanBtn.addEventListener('click', handleScan);
+    clearBtn.addEventListener('click', handleClear);
     loadStatus();
   }
 
@@ -224,7 +276,7 @@
         );
       }
     } catch (err) {
-      console.warn('[MTG Overlay] Could not load pending order meta:', err);
+      console.warn('[ManaMatch] Could not load pending order meta:', err);
     }
   }
 
@@ -243,20 +295,23 @@
       }
 
       const result = await savePendingOrders(items, true);
+      const newMsg =
+        result.newLineCount === 0
+          ? 'No new order lines found (already scanned).'
+          : 'Added ' + result.newLineCount.toLocaleString() + ' new line item(s).';
       setStatus(
-        'Added ' +
-          result.lastScanCount.toLocaleString() +
-          ' line item(s). Total stored: ' +
+        newMsg +
+          ' Total stored: ' +
           result.uniqueKeys.toLocaleString() +
           ' unique entries (' +
           result.totalCopies.toLocaleString() +
           ' copies). ' +
           result.notInCollection.toLocaleString() +
           ' ordered copies are not in your collection yet.',
-        'success'
+        result.newLineCount === 0 ? '' : 'success'
       );
     } catch (err) {
-      console.warn('[MTG Overlay] Order scan failed:', err);
+      console.warn('[ManaMatch] Order scan failed:', err);
       setStatus(err.message || 'Failed to scan orders.', 'error');
     } finally {
       btn.disabled = false;
@@ -278,7 +333,20 @@
 
   function init() {
     if (!isOrderHistoryPage()) return;
-    injectScanBar();
+
+    const start = () => {
+      if (globalThis.ExtensionSettings) {
+        ExtensionSettings.loadExtensionSettings().then((settings) => {
+          globalThis.__mtgExtensionSettings = settings;
+          if (settings.features?.orderHistoryScanner === false) return;
+          injectScanBar();
+        });
+      } else {
+        injectScanBar();
+      }
+    };
+
+    start();
   }
 
   if (document.readyState === 'loading') {

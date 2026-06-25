@@ -1,4 +1,6 @@
-# Agent guide — MTG Collection Overlay
+# Agent guide — ManaMatch
+
+Chrome MV3 extension: match your MTG collection, deals, and cart on TCGplayer.
 
 This document is for humans and **coding agents** maintaining this Chrome MV3 extension when TCGplayer changes markup, routes, or APIs.
 
@@ -16,21 +18,26 @@ The extension does **not** call external APIs except optional Scryfall usage ins
 ## Architecture
 
 ```
-manifest.json
-├── Content scripts (tcgplayer.com, document_idle unless noted)
-│   ├── sets_map.js          → SETS_MAP, resolveSetCode, buildCollectionKey
-│   ├── deal_tiers.js        → computeDealInfo, budget helpers
-│   ├── cart_estimator.js    → CartEstimator global, cart page sync
-│   └── content.js           → main UI orchestration
+manifest.json → dist/*.js bundles (npm run build)
+├── Content scripts (tcgplayer.com)
+│   ├── dist/shared.js
+│   ├── dist/sets_map.js
+│   ├── dist/deal_tiers.js
+│   ├── dist/extension_settings.js
+│   ├── dist/cart_estimator.js
+│   └── dist/content.js   ← concatenated from src/content/modules/
 │
-├── Cart page only (document_start)
-│   ├── cart_hook_page.js    → MAIN world: intercept fetch/XHR → JSON payload
-│   └── cart_estimator.js    → isolated: read buffer, scrape DOM, render panel
+├── Cart page (document_start)
+│   ├── dist/cart_hook_page.js  → MAIN world
+│   └── dist/cart_estimator.js
 │
-└── Order history
-    ├── sets_map.js
-    └── orders.js
+├── Order history → dist/orders.js
+└── background.js → opens options on install
 ```
+
+### Cart hook security
+
+`cart_hook_page.js` generates a per-page **nonce** stored on `#mtg-cart-buffer` (`data-mtg-nonce`). The isolated `cart_estimator.js` rejects `postMessage` / buffer payloads without a matching nonce and validates JSON size/shape before applying cart API updates. API cart sync **merges** into existing seller entries so click-estimated `productIds` are preserved.
 
 ### Execution worlds
 
@@ -39,7 +46,7 @@ manifest.json
 | `cart_hook_page.js` | MAIN | Must patch `window.fetch` / `XHR` to see cart API responses |
 | Everything else | isolated (default) | Uses `chrome.storage` |
 
-Bridge: hook writes JSON to hidden `#mtg-cart-buffer` and `postMessage`; `cart_estimator.js` listens.
+Bridge: hook writes JSON to hidden `#mtg-cart-buffer` (with `data-mtg-nonce`) and `postMessage` (origin-scoped, nonce in envelope); `cart_estimator.js` validates and listens.
 
 ### Page routing (`content.js`)
 
@@ -70,6 +77,22 @@ After filters apply, `layoutGridPanels()` orders siblings:
 Next page button selector: `a[aria-label="Next page"], button[aria-label="Next page"]` (skip if `aria-disabled="true"`).
 
 ## Storage contract
+
+### Extension preferences (`extensionSettings`)
+
+Loaded via `extension_settings.js` → `ExtensionSettings.loadExtensionSettings()`. Content script caches in `extensionSettings` / `globalThis.__mtgExtensionSettings`.
+
+```js
+{
+  features: { collectionOverlay, priceBadges, cartEstimator, gridReorder, nextPagePanel, budgetStars, inCartBadge, orderHistoryScanner },
+  display: { showPriceOnProductBadge, showGridSummary, fadeHiddenGridTiles },
+  defaultFilters: { owned, ordered, missing, dealsOnly, stealsOnly, budgetOnly, priceTier: { ... } },
+  colors: { owned, missing, ordered, incart },
+  budgetCeilings: { mythic, rare, uncommon, common, token, land }
+}
+```
+
+Options page: **Display & behavior** card. Changes require reload of open TCGplayer tabs (storage listener triggers `scheduleUpdate()` when possible).
 
 ### Collection keys
 
@@ -184,7 +207,7 @@ Tiles marked with `data-mtg-tile="1"`. Mutation observer treats these as overlay
 ## Debugging checklist
 
 1. **Reload extension** at `chrome://extensions`, then hard-refresh TCGplayer tab.
-2. Open DevTools → Console; filter `[MTG Overlay]` or `[cart]`.
+2. Open DevTools → Console; filter `[ManaMatch]` or `[cart]`.
 3. Verify storage: DevTools → Application → Extension storage → `myCollection`, `sellerCartTotals`.
 4. For cart: open `/cart` once after extension reload to resync; confirm `#mtg-cart-estimator-panel` appears.
 5. If context invalidated: extension was reloaded while tab open — refresh tab.

@@ -4,8 +4,11 @@
  * SETS_MAP maps normalized set names/slugs (from ManaBox, TCGplayer URLs, or page text)
  * to short set codes used in buildCollectionKey(). Add entries when new sets mismatch.
  *
- * Globals: SETS_MAP, normalizeString, resolveSetCode, buildCollectionKey, setsEquivalent
+ * Globals: ManaMatchSets (SETS_MAP, normalizeString, resolveSetCode, buildCollectionKey, setsEquivalent)
  */
+(function () {
+  'use strict';
+
 const SETS_MAP = Object.freeze({
   "limited edition alpha": "lea",
   "alpha": "lea",
@@ -579,3 +582,17 @@ function setsEquivalent(setA, setB) {
   const rightResolved = resolveSetCode(setB);
   return leftResolved === rightResolved || leftResolved === right || left === rightResolved;
 }
+
+  globalThis.ManaMatchSets = {
+    SETS_MAP,
+    normalizeString,
+    resolveSetCode,
+    buildCollectionKey,
+    setsEquivalent
+  };
+
+  globalThis.resolveSetCode = resolveSetCode;
+  globalThis.buildCollectionKey = buildCollectionKey;
+  globalThis.setsEquivalent = setsEquivalent;
+  globalThis.normalizeString = normalizeString;
+})();

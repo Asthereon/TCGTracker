@@ -1,9 +1,20 @@
 {
   "manifest_version": 3,
-  "name": "MTG Collection Overlay",
-  "version": "1.7.1",
-  "description": "Cross-reference your ManaBox collection against TCGplayer product pages.",
+  "name": "ManaMatch",
+  "version": "1.9.2",
+  "description": "Match your MTG collection, deals, and cart on TCGplayer.",
   "permissions": ["storage"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "ManaMatch — open options"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "host_permissions": [
     "*://*.tcgplayer.com/*"
   ],
@@ -15,14 +26,21 @@
         "*://*.tcgplayer.com/search/*",
         "*://*.tcgplayer.com/sellers/*"
       ],
-      "js": ["sets_map.js", "deal_tiers.js", "cart_estimator.js", "content.js"],
+      "js": [
+        "dist/shared.js",
+        "dist/sets_map.js",
+        "dist/deal_tiers.js",
+        "dist/extension_settings.js",
+        "dist/cart_estimator.js",
+        "dist/content.js"
+      ],
       "run_at": "document_idle"
     },
     {
       "matches": [
         "*://*.tcgplayer.com/cart*"
       ],
-      "js": ["cart_hook_page.js"],
+      "js": ["dist/cart_hook_page.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
@@ -30,7 +48,7 @@
       "matches": [
         "*://*.tcgplayer.com/cart*"
       ],
-      "js": ["cart_estimator.js"],
+      "js": ["dist/shared.js", "dist/cart_estimator.js"],
       "run_at": "document_start"
     },
     {
@@ -38,7 +56,12 @@
         "*://store.tcgplayer.com/myaccount/orderhistory*",
         "*://*.tcgplayer.com/myaccount/orderhistory*"
       ],
-      "js": ["sets_map.js", "orders.js"],
+      "js": [
+        "dist/shared.js",
+        "dist/sets_map.js",
+        "dist/extension_settings.js",
+        "dist/orders.js"
+      ],
       "run_at": "document_idle"
     }
   ]

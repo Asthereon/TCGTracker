@@ -24,6 +24,7 @@
   let cartSyncAttempts = 0;
   let cartSyncPaused = false;
   let lastSavedTotalsJson = '';
+  let cartSyncInFlight = null;
   const MAX_CART_SYNC_ATTEMPTS = 25;
 
   function isExtensionContextValid() {
@@ -83,11 +84,7 @@
   }
 
   function parseMoneyFromText(text) {
-    if (!text) return null;
-    const match = String(text).match(/\$\s*([\d,]+(?:\.\d{1,2})?)/);
-    if (!match) return null;
-    const value = parseFloat(match[1].replace(/,/g, ''));
-    return Number.isFinite(value) ? value : null;
+    return globalThis.ManaMatchShared?.parseMoneyFromText(text) ?? null;
   }
 
   function parseSellerHref(href) {
@@ -117,11 +114,16 @@
   }
 
   function getSellerFromFilterBanner() {
-    const nodes = document.querySelectorAll(
-      '[class*="banner"], [class*="Banner"], [class*="alert"], [class*="notice"], [class*="filter"], div, section, p, span'
+    const cacheKey = location.href;
+    if (getSellerFromFilterBanner._cacheKey === cacheKey) {
+      return getSellerFromFilterBanner._cache;
+    }
+
+    const bannerRoots = document.querySelectorAll(
+      '[class*="banner"], [class*="Banner"], [class*="alert"], [class*="notice"], [class*="filter"], [data-aid*="filter"], [data-aid*="banner"]'
     );
 
-    for (const el of nodes) {
+    for (const el of bannerRoots) {
       const text = (el.textContent || '').trim();
       if (!text || text.length > 160) continue;
 
@@ -132,9 +134,30 @@
       const slug = slugifySellerName(name);
       if (!slug) continue;
 
-      return { slug, key: slug, name };
+      const result = { slug, key: slug, name };
+      getSellerFromFilterBanner._cacheKey = cacheKey;
+      getSellerFromFilterBanner._cache = result;
+      return result;
     }
 
+    const sellerLink = document.querySelector(
+      '[class*="filter"] a[href*="/sellers/"], [class*="banner"] a[href*="/sellers/"], [data-aid*="filter"] a[href*="/sellers/"]'
+    );
+    if (sellerLink) {
+      const parsed = parseSellerHref(sellerLink.getAttribute('href') || '');
+      if (parsed) {
+        const result = {
+          ...parsed,
+          name: (sellerLink.textContent || '').trim() || titleCaseFromSlug(parsed.slug)
+        };
+        getSellerFromFilterBanner._cacheKey = cacheKey;
+        getSellerFromFilterBanner._cache = result;
+        return result;
+      }
+    }
+
+    getSellerFromFilterBanner._cacheKey = cacheKey;
+    getSellerFromFilterBanner._cache = null;
     return null;
   }
 
@@ -173,7 +196,7 @@
       return { ...DEFAULT_SETTINGS, ...(data[SETTINGS_KEY] || {}) };
     } catch (err) {
       if (!isContextInvalidatedError(err)) {
-        console.warn('[MTG Overlay] Could not load cart settings:', err);
+        console.warn('[ManaMatch] Could not load cart settings:', err);
       }
       return { ...DEFAULT_SETTINGS };
     }
@@ -189,7 +212,7 @@
       return data[STORAGE_KEY] || {};
     } catch (err) {
       if (!isContextInvalidatedError(err)) {
-        console.warn('[MTG Overlay] Could not load cart totals:', err);
+        console.warn('[ManaMatch] Could not load cart totals:', err);
       }
       return {};
     }
@@ -325,14 +348,95 @@
     Object.entries(totals || {})
       .sort(([a], [b]) => a.localeCompare(b))
       .forEach(([key, entry]) => {
+        const productIds = [...(entry?.productIds || []).map(String)].sort();
         normalized[key] = {
           subtotal: entry?.subtotal ?? 0,
           itemCount: entry?.itemCount ?? 0,
           sellerName: entry?.sellerName || '',
-          sellerSlug: entry?.sellerSlug || ''
+          sellerSlug: entry?.sellerSlug || '',
+          productIds: productIds
         };
       });
     return JSON.stringify(normalized);
+  }
+
+  const HOOK_SOURCE = 'mtg-cart-hook';
+  let cartHookNonce = null;
+
+  function readCartHookNonce() {
+    if (cartHookNonce) return cartHookNonce;
+    const buf = document.getElementById('mtg-cart-buffer');
+    const fromDom = buf?.getAttribute?.('data-mtg-nonce');
+    if (fromDom) {
+      cartHookNonce = fromDom;
+      return cartHookNonce;
+    }
+    return null;
+  }
+
+  function isTrustedCartHookEnvelope(envelope) {
+    if (!envelope || envelope.source !== HOOK_SOURCE) return false;
+    const nonce = envelope.nonce;
+    if (!nonce || typeof nonce !== 'string') return false;
+    const expected = readCartHookNonce();
+    if (!expected) {
+      cartHookNonce = nonce;
+      return true;
+    }
+    return nonce === expected;
+  }
+
+  function extractCartHookPayload(envelopeOrPayload) {
+    if (envelopeOrPayload && envelopeOrPayload.source === HOOK_SOURCE) {
+      if (!isTrustedCartHookEnvelope(envelopeOrPayload)) return null;
+      return envelopeOrPayload.payload;
+    }
+    return envelopeOrPayload;
+  }
+
+  function isValidCartApiPayload(payload) {
+    return payload !== null && typeof payload === 'object';
+  }
+
+  function mergeCartEntries(existingEntry, incomingEntry) {
+    const now = Date.now();
+    if (!existingEntry) {
+      return {
+        subtotal: incomingEntry.subtotal,
+        itemCount: incomingEntry.itemCount || 0,
+        sellerName: incomingEntry.sellerName || '',
+        sellerSlug: incomingEntry.sellerSlug || '',
+        productIds: incomingEntry.productIds || [],
+        updatedAt: now,
+        source: incomingEntry.source || 'cart-page',
+        totalKind: incomingEntry.totalKind || 'item',
+        isSeller: !!incomingEntry.isSeller
+      };
+    }
+
+    const incomingIds = incomingEntry.productIds || [];
+    const productIds =
+      incomingIds.length > 0
+        ? mergeProductIds(existingEntry.productIds, incomingIds)
+        : existingEntry.productIds || [];
+
+    let source = 'cart-page';
+    if (existingEntry.source === 'estimate' || existingEntry.source === 'mixed') {
+      source = 'mixed';
+    }
+
+    return {
+      subtotal: incomingEntry.subtotal,
+      itemCount: incomingEntry.itemCount ?? existingEntry.itemCount ?? 0,
+      sellerName: incomingEntry.sellerName || existingEntry.sellerName || '',
+      sellerSlug: incomingEntry.sellerSlug || existingEntry.sellerSlug || '',
+      productIds: productIds,
+      updatedAt: now,
+      source: source,
+      totalKind: incomingEntry.totalKind || existingEntry.totalKind || 'item',
+      isSeller:
+        incomingEntry.isSeller !== undefined ? !!incomingEntry.isSeller : !!existingEntry.isSeller
+    };
   }
 
   function isProductLink(href) {
@@ -912,22 +1016,25 @@
   }
 
   async function applyCartTotals(totals, replace) {
-    const now = Date.now();
     const existing = await loadTotals();
     const payload = replace ? {} : { ...existing };
 
     Object.entries(totals).forEach(([key, entry]) => {
-      payload[key] = {
-        subtotal: entry.subtotal,
-        itemCount: entry.itemCount || 0,
-        sellerName: entry.sellerName || '',
-        sellerSlug: entry.sellerSlug || '',
-        productIds: entry.productIds || [],
-        updatedAt: now,
-        source: 'cart-page',
-        totalKind: entry.totalKind || 'item',
-        isSeller: !!entry.isSeller
-      };
+      if (replace) {
+        payload[key] = {
+          subtotal: entry.subtotal,
+          itemCount: entry.itemCount || 0,
+          sellerName: entry.sellerName || '',
+          sellerSlug: entry.sellerSlug || '',
+          productIds: entry.productIds || [],
+          updatedAt: Date.now(),
+          source: 'cart-page',
+          totalKind: entry.totalKind || 'item',
+          isSeller: !!entry.isSeller
+        };
+      } else {
+        payload[key] = mergeCartEntries(existing[key], entry);
+      }
     });
 
     const nextJson = serializeCartTotals(payload);
@@ -944,7 +1051,7 @@
     const extracted = dropNonSellerEntries(extractSellerEntriesFromApi(payload));
     if (!Object.keys(extracted).length) return null;
 
-    const totals = await applyCartTotals(extracted, true);
+    const totals = await applyCartTotals(extracted, false);
     if (isCartPage()) {
       await renderCartPagePanel(totals);
     }
@@ -963,6 +1070,7 @@
       return loadTotals();
     }
 
+    // Full DOM scrape replaces storage — it represents the entire cart page.
     return applyCartTotals(scraped, true);
   }
 
@@ -1234,16 +1342,21 @@
     if (!section) {
       section = document.createElement('div');
       section.className = 'mtg-summary-section ' + CART_SECTION_CLASS;
-      section.innerHTML =
-        '<span class="mtg-summary-subtitle">Free shipping</span><div class="mtg-cart-estimate-host"></div>';
+      const subtitle = document.createElement('span');
+      subtitle.className = 'mtg-summary-subtitle';
+      subtitle.textContent = 'Free shipping';
+      const hostEl = document.createElement('div');
+      hostEl.className = 'mtg-cart-estimate-host';
+      section.appendChild(subtitle);
+      section.appendChild(hostEl);
       summaryRoot.appendChild(section);
     }
 
     let host = section.querySelector('.mtg-cart-estimate-host');
     if (!host) {
-      section.innerHTML =
-        '<span class="mtg-summary-subtitle">Free shipping</span><div class="mtg-cart-estimate-host"></div>';
-      host = section.querySelector('.mtg-cart-estimate-host');
+      host = document.createElement('div');
+      host.className = 'mtg-cart-estimate-host';
+      section.appendChild(host);
     }
     if (!host) return;
 
@@ -1498,7 +1611,7 @@
         }
       } catch (err) {
         if (!isContextInvalidatedError(err)) {
-          console.warn('[MTG Overlay] Add-to-cart estimate failed:', err);
+          console.warn('[ManaMatch] Add-to-cart estimate failed:', err);
         }
       }
       },
@@ -1508,26 +1621,35 @@
 
   async function runCartPageSync() {
     if (cartSyncDisabled || !isExtensionContextValid()) return;
+    if (cartSyncInFlight) return cartSyncInFlight;
 
-    let totals = {};
-    try {
-      totals = await syncCartPage();
-      await renderCartPagePanel(totals);
-    } catch (err) {
-      if (!isContextInvalidatedError(err)) {
-        console.warn('[MTG Overlay] Cart sync failed:', err);
+    cartSyncInFlight = (async () => {
+      let totals = {};
+      try {
+        totals = await syncCartPage();
+        await renderCartPagePanel(totals);
+      } catch (err) {
+        if (!isContextInvalidatedError(err)) {
+          console.warn('[ManaMatch] Cart sync failed:', err);
+        }
+        return;
       }
-      return;
-    }
 
-    const hasData = Object.keys(totals).length > 0;
-    const isEmpty = isCartPageEmpty();
+      const hasData = Object.keys(totals).length > 0;
+      const isEmpty = isCartPageEmpty();
 
-    if (!hasData && !isEmpty && cartSyncAttempts < MAX_CART_SYNC_ATTEMPTS) {
-      cartSyncAttempts++;
-      setTimeout(runCartPageSync, 1000);
-    } else if (hasData) {
-      cartSyncAttempts = MAX_CART_SYNC_ATTEMPTS;
+      if (!hasData && !isEmpty && cartSyncAttempts < MAX_CART_SYNC_ATTEMPTS) {
+        cartSyncAttempts++;
+        setTimeout(runCartPageSync, 1000);
+      } else if (hasData) {
+        cartSyncAttempts = MAX_CART_SYNC_ATTEMPTS;
+      }
+    })();
+
+    try {
+      await cartSyncInFlight;
+    } finally {
+      cartSyncInFlight = null;
     }
   }
 
@@ -1546,8 +1668,13 @@
   function readBufferedCartPayload() {
     const buf = document.getElementById('mtg-cart-buffer');
     if (!buf?.textContent) return null;
+    const nonce = buf.getAttribute('data-mtg-nonce');
+    if (!nonce) return null;
+    if (cartHookNonce && nonce !== cartHookNonce) return null;
+    if (!cartHookNonce) cartHookNonce = nonce;
     try {
-      return JSON.parse(buf.textContent);
+      const payload = JSON.parse(buf.textContent);
+      return isValidCartApiPayload(payload) ? payload : null;
     } catch (err) {
       return null;
     }
@@ -1557,25 +1684,30 @@
     if (wireCartApiListeners._wired) return;
     wireCartApiListeners._wired = true;
 
-    const onPayload = (payload) => {
+    const onEnvelope = (envelope) => {
+      const payload = extractCartHookPayload(envelope);
+      if (!isValidCartApiPayload(payload)) return;
       handleCartApiPayload(payload).catch((err) => {
         if (!isContextInvalidatedError(err)) {
-          console.warn('[MTG Overlay] Cart API parse failed:', err);
+          console.warn('[ManaMatch] Cart API parse failed:', err);
         }
       });
     };
 
     window.addEventListener('message', (event) => {
-      if (event.source !== window || event.data?.source !== 'mtg-cart-hook') return;
-      onPayload(event.data.payload);
+      if (event.source !== window) return;
+      if (event.origin && event.origin !== location.origin) return;
+      if (event.data?.source !== HOOK_SOURCE) return;
+      if (!isTrustedCartHookEnvelope(event.data)) return;
+      onEnvelope(event.data);
     });
 
     document.documentElement.addEventListener('mtg-cart-hook', (event) => {
-      onPayload(event.detail);
+      onEnvelope(event.detail);
     });
 
     const buffered = readBufferedCartPayload();
-    if (buffered) onPayload(buffered);
+    if (buffered) onEnvelope({ source: HOOK_SOURCE, nonce: cartHookNonce, payload: buffered });
   }
 
   function initCartPageSync() {

@@ -1,5 +1,5 @@
 /**
- * MTG Collection Overlay — main content script (TCGplayer product/search/seller pages).
+ * ManaMatch — main content script (TCGplayer product/search/seller pages).
  *
  * Orchestrates ownership badges, grid tile coloring, price/deal badges, filter chips,
  * grid reordering (visible first + next-page tile), and seller cart UI via CartEstimator.
@@ -76,6 +76,11 @@
   let lastGridSignature = '';
   let overlayQuietUntil = 0;
   let cachedPriceDealPreset = 'balanced';
+  let collectionCache = null;
+  let pendingOrdersCache = null;
+  let collectionCacheValid = false;
+  let pageUpdateInFlight = null;
+  let observerRootLogged = false;
   const panelFilters = {
     owned: true,
     ordered: true,
@@ -85,6 +90,53 @@
     budgetOnly: false,
     priceTier: { over: true, fair: true, ok: true, good: true, steal: true }
   };
+  const PANEL_GONE_CLASS = 'mtg-collection-panel-gone';
+  let extensionSettings = null;
+
+  function featureEnabled(key) {
+    return extensionSettings?.features?.[key] !== false;
+  }
+
+  function displayEnabled(key) {
+    return extensionSettings?.display?.[key] !== false;
+  }
+
+  function getStatusColors(status) {
+    const defaults = globalThis.ExtensionSettings?.DEFAULTS?.colors || {};
+    return extensionSettings?.colors?.[status] || defaults[status] || {};
+  }
+
+  function applyDefaultFiltersFromSettings() {
+    const d = extensionSettings?.defaultFilters;
+    if (!d) return;
+
+    panelFilters.owned = d.owned !== false;
+    panelFilters.ordered = d.ordered !== false;
+    panelFilters.missing = d.missing !== false;
+    panelFilters.dealsOnly = !!d.dealsOnly;
+    panelFilters.stealsOnly = !!d.stealsOnly;
+    panelFilters.budgetOnly = !!d.budgetOnly;
+    PRICE_TIER_KEYS.forEach((tier) => {
+      panelFilters.priceTier[tier] = d.priceTier?.[tier] !== false;
+    });
+  }
+
+  async function refreshExtensionSettings() {
+    if (!globalThis.ExtensionSettings) {
+      extensionSettings = null;
+      return;
+    }
+    extensionSettings = await ExtensionSettings.loadExtensionSettings();
+    globalThis.__mtgExtensionSettings = extensionSettings;
+    applyDefaultFiltersFromSettings();
+    ensureGridStyles();
+  }
+
+  function applyPanelVisibilityClasses(panel, hidden) {
+    const fade = displayEnabled('fadeHiddenGridTiles');
+    panel.classList.toggle(PANEL_HIDDEN_CLASS, hidden && fade);
+    panel.classList.toggle(PANEL_GONE_CLASS, hidden && !fade);
+  }
 
   function clearBargainModeFilters() {
     panelFilters.dealsOnly = false;
@@ -135,6 +187,7 @@
 
   // --- Product page: ownership badge + per-card in-cart override ---
   async function getInCartBadgeOverride(variant) {
+    if (!featureEnabled('inCartBadge')) return null;
     if (variant !== 'missing' || !isProductPage()) return null;
     if (!globalThis.CartEstimator) return null;
 
@@ -152,21 +205,26 @@
   }
 
   function applyBadgeVariantStyles(badge, variant) {
+    const owned = getStatusColors('owned');
+    const missing = getStatusColors('missing');
+    const ordered = getStatusColors('ordered');
+    const incart = getStatusColors('incart');
+
     if (variant === 'owned') {
-      badge.style.background = '#d4edda';
-      badge.style.border = '1px solid #28a745';
+      badge.style.background = owned.bg || '#d4edda';
+      badge.style.border = '1px solid ' + (owned.border || '#28a745');
       badge.style.color = '#155724';
     } else if (variant === 'missing') {
-      badge.style.background = '#f8d7da';
-      badge.style.border = '1px solid #dc3545';
+      badge.style.background = missing.bg || '#f8d7da';
+      badge.style.border = '1px solid ' + (missing.border || '#dc3545');
       badge.style.color = '#721c24';
     } else if (variant === 'incart') {
-      badge.style.background = '#f3f4f6';
-      badge.style.border = '1px solid #9ca3af';
-      badge.style.color = '#374151';
+      badge.style.background = incart.bg || '#f3f4f6';
+      badge.style.border = '1px solid ' + (incart.border || '#9ca3af');
+      badge.style.color = incart.text || '#374151';
     } else if (variant === 'ordered') {
-      badge.style.background = '#fef9c3';
-      badge.style.border = '1px solid #eab308';
+      badge.style.background = ordered.bg || '#fef9c3';
+      badge.style.border = '1px solid ' + (ordered.border || '#eab308');
       badge.style.color = '#854d0e';
     } else {
       badge.style.background = '#d1ecf1';
@@ -245,8 +303,13 @@
 
   async function refreshPriceDealPreset() {
     try {
-      const data = await chrome.storage.local.get('priceDealPreset');
-      cachedPriceDealPreset = data.priceDealPreset || 'balanced';
+      if (extensionSettings?.dealPreset) {
+        cachedPriceDealPreset = extensionSettings.dealPreset;
+        return;
+      }
+      const settings = await ExtensionSettings.loadExtensionSettings();
+      extensionSettings = settings;
+      cachedPriceDealPreset = settings.dealPreset || 'balanced';
     } catch (err) {
       cachedPriceDealPreset = 'balanced';
     }
@@ -494,11 +557,7 @@
 
   // --- Price extraction and deal badges (uses deal_tiers.js) ---
   function parseMoneyFromText(text) {
-    if (!text) return null;
-    const match = String(text).match(/\$\s*([\d,]+(?:\.\d{1,2})?)/);
-    if (!match) return null;
-    const value = parseFloat(match[1].replace(/,/g, ''));
-    return Number.isFinite(value) ? value : null;
+    return globalThis.ManaMatchShared?.parseMoneyFromText(text) ?? null;
   }
 
   function extractPricesFromTile(tile) {
@@ -683,7 +742,8 @@
   function buildPriceBadgeElement(info, prices) {
     const badge = document.createElement('div');
     badge.className = PRICE_BADGE_CLASS + ' ' + info.variant;
-    badge.setAttribute('aria-hidden', 'true');
+    badge.setAttribute('role', 'status');
+    badge.setAttribute('aria-label', info.title);
     badge.setAttribute('data-mtg-discount-pct', String(info.discountPct));
     badge.setAttribute('data-mtg-price-tier', info.tier);
     badge.setAttribute('data-mtg-deal-score', String(info.dealScore));
@@ -705,7 +765,7 @@
 
   function appendProductPriceToBadge(badge, prices) {
     badge.querySelectorAll('.mtg-collection-badge__price-row').forEach((row) => row.remove());
-    if (!prices) return;
+    if (!prices || !displayEnabled('showPriceOnProductBadge') || !featureEnabled('priceBadges')) return;
 
     const info = computePriceDiffInfo(prices.marketPrice, prices.lowestPrice);
     const chipStyle = getDealChipStyles(info.variant);
@@ -751,6 +811,12 @@
     markOverlayTile(panel);
     removePriceBadge(panel);
 
+    if (!featureEnabled('priceBadges')) {
+      panel.removeAttribute('data-mtg-price-tier');
+      panel.removeAttribute('data-mtg-price-key');
+      return;
+    }
+
     const prices = extractPricesFromTile(panel);
     const priceKey = buildPriceKey(prices);
     const existingKey = panel.getAttribute('data-mtg-price-key');
@@ -777,6 +843,13 @@
   }
 
   function applyBudgetStars() {
+    if (!featureEnabled('budgetStars')) {
+      document.querySelectorAll('.' + PANEL_BUDGET_STEAL_CLASS).forEach((panel) => {
+        panel.classList.remove(PANEL_BUDGET_STEAL_CLASS);
+      });
+      return;
+    }
+
     document.querySelectorAll('.' + PANEL_BUDGET_STEAL_CLASS).forEach((panel) => {
       panel.classList.remove(PANEL_BUDGET_STEAL_CLASS);
       const panelTitle = panel.getAttribute('title') || '';
@@ -795,6 +868,24 @@
       panel.classList.add(PANEL_BUDGET_STEAL_CLASS);
       panel.title = 'Budget steal — ' + baseTitle;
     });
+  }
+
+  // --- Collection storage cache (invalidated via chrome.storage.onChanged) ---
+  function invalidateCollectionCache() {
+    collectionCacheValid = false;
+    collectionCache = null;
+    pendingOrdersCache = null;
+  }
+
+  async function loadCollectionData() {
+    if (collectionCacheValid) {
+      return { collection: collectionCache, pendingOrders: pendingOrdersCache };
+    }
+    const storage = await chrome.storage.local.get(['myCollection', 'pendingOrders']);
+    collectionCache = storage.myCollection || {};
+    pendingOrdersCache = storage.pendingOrders || {};
+    collectionCacheValid = true;
+    return { collection: collectionCache, pendingOrders: pendingOrdersCache };
   }
 
   // --- Collection lookup: map ManaBox keys to page cards ---
@@ -989,17 +1080,25 @@
 
     const badge = document.createElement('div');
     badge.className = COUNT_BADGE_CLASS + ' ' + status;
-    badge.setAttribute('aria-hidden', 'true');
+    badge.setAttribute('role', 'img');
 
     if (status === 'owned') {
       badge.textContent = count > 1 ? '\u00d7' + count : '\u2713';
-      badge.title = count + ' cop' + (count === 1 ? 'y' : 'ies') + ' owned';
+      const label = count + ' cop' + (count === 1 ? 'y' : 'ies') + ' owned';
+      badge.title = label;
+      badge.setAttribute('aria-label', 'In collection: ' + label);
+      badge.style.background = getStatusColors('owned').badge || '#15803d';
     } else if (status === 'ordered') {
       badge.textContent = count > 1 ? '\u00d7' + count + ' ORD' : 'ORDERED';
-      badge.title = count + ' cop' + (count === 1 ? 'y' : 'ies') + ' on order (not in collection yet)';
+      const label = count + ' cop' + (count === 1 ? 'y' : 'ies') + ' on order (not in collection yet)';
+      badge.title = label;
+      badge.setAttribute('aria-label', 'Ordered: ' + label);
+      badge.style.background = getStatusColors('ordered').badge || '#ca8a04';
     } else {
       badge.textContent = 'NEED';
       badge.title = 'Not in your collection';
+      badge.setAttribute('aria-label', 'Missing from collection');
+      badge.style.background = getStatusColors('missing').badge || '#b91c1c';
     }
 
     panel.appendChild(badge);
@@ -1017,30 +1116,32 @@
     panel.style.removeProperty('border');
     panel.style.removeProperty('box-shadow');
 
+    const colors = getStatusColors(status === 'ordered' ? 'ordered' : status === 'owned' ? 'owned' : 'missing');
+
     if (status === 'owned') {
       panel.classList.add(OWNED_CLASS);
-      panel.style.setProperty('background-color', '#dcfce7', 'important');
-      panel.style.setProperty('border', '2px solid #22c55e', 'important');
-      panel.style.setProperty('box-shadow', 'inset 6px 0 0 #16a34a', 'important');
+      panel.style.setProperty('background-color', colors.bg || '#dcfce7', 'important');
+      panel.style.setProperty('border', '2px solid ' + (colors.border || '#22c55e'), 'important');
+      panel.style.setProperty('box-shadow', 'inset 6px 0 0 ' + (colors.accent || '#16a34a'), 'important');
       panel.title = cardName + ' — Owned: ' + count + ' cop' + (count === 1 ? 'y' : 'ies');
       ensureCountBadge(panel, 'owned', count);
     } else if (status === 'ordered') {
       panel.classList.add(ORDERED_CLASS);
-      panel.style.setProperty('background-color', '#fef9c3', 'important');
-      panel.style.setProperty('border', '2px solid #eab308', 'important');
-      panel.style.setProperty('box-shadow', 'inset 6px 0 0 #ca8a04', 'important');
+      panel.style.setProperty('background-color', colors.bg || '#fef9c3', 'important');
+      panel.style.setProperty('border', '2px solid ' + (colors.border || '#eab308'), 'important');
+      panel.style.setProperty('box-shadow', 'inset 6px 0 0 ' + (colors.accent || '#ca8a04'), 'important');
       panel.title = cardName + ' — Ordered: ' + count + ' cop' + (count === 1 ? 'y' : 'ies') + ' (not in collection yet)';
       ensureCountBadge(panel, 'ordered', count);
     } else {
       panel.classList.add(MISSING_CLASS);
-      panel.style.setProperty('background-color', '#fee2e2', 'important');
-      panel.style.setProperty('border', '2px solid #ef4444', 'important');
-      panel.style.setProperty('box-shadow', 'inset 6px 0 0 #dc2626', 'important');
+      panel.style.setProperty('background-color', colors.bg || '#fee2e2', 'important');
+      panel.style.setProperty('border', '2px solid ' + (colors.border || '#ef4444'), 'important');
+      panel.style.setProperty('box-shadow', 'inset 6px 0 0 ' + (colors.accent || '#dc2626'), 'important');
       panel.title = cardName + ' — Missing from your collection';
       ensureCountBadge(panel, 'missing', 0);
     }
 
-    panel.classList.toggle(PANEL_HIDDEN_CLASS, !isPanelVisible(panel));
+    applyPanelVisibilityClasses(panel, !isPanelVisible(panel));
   }
 
   function panelQualifiesAsDeal(panel) {
@@ -1370,7 +1471,21 @@
       return;
     }
 
-    const nextPanel = ensureNextPagePanel(tiles);
+    let nextPanel = null;
+    if (featureEnabled('nextPagePanel')) {
+      nextPanel = ensureNextPagePanel(tiles);
+    } else {
+      removeNextPagePanel();
+    }
+
+    if (!featureEnabled('gridReorder')) {
+      if (nextPanel) {
+        const parent = findTileListParent(tiles);
+        if (parent) parent.appendChild(nextPanel);
+      }
+      return;
+    }
+
     layoutGridPanels(tiles, nextPanel);
   }
 
@@ -1383,6 +1498,10 @@
       document.head.appendChild(style);
     }
 
+    const owned = getStatusColors('owned');
+    const missing = getStatusColors('missing');
+    const ordered = getStatusColors('ordered');
+
     style.textContent = `
       .${PANEL_CLASS} {
         transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
@@ -1391,19 +1510,19 @@
         overflow: visible !important;
       }
       .${PANEL_CLASS}.${OWNED_CLASS} {
-        background-color: #dcfce7 !important;
-        border: 2px solid #22c55e !important;
-        box-shadow: inset 6px 0 0 #16a34a !important;
+        background-color: ${owned.bg || '#dcfce7'} !important;
+        border: 2px solid ${owned.border || '#22c55e'} !important;
+        box-shadow: inset 6px 0 0 ${owned.accent || '#16a34a'} !important;
       }
       .${PANEL_CLASS}.${MISSING_CLASS} {
-        background-color: #fee2e2 !important;
-        border: 2px solid #ef4444 !important;
-        box-shadow: inset 6px 0 0 #dc2626 !important;
+        background-color: ${missing.bg || '#fee2e2'} !important;
+        border: 2px solid ${missing.border || '#ef4444'} !important;
+        box-shadow: inset 6px 0 0 ${missing.accent || '#dc2626'} !important;
       }
       .${PANEL_CLASS}.${ORDERED_CLASS} {
-        background-color: #fef9c3 !important;
-        border: 2px solid #eab308 !important;
-        box-shadow: inset 6px 0 0 #ca8a04 !important;
+        background-color: ${ordered.bg || '#fef9c3'} !important;
+        border: 2px solid ${ordered.border || '#eab308'} !important;
+        box-shadow: inset 6px 0 0 ${ordered.accent || '#ca8a04'} !important;
       }
       .${COUNT_BADGE_CLASS} {
         position: absolute;
@@ -1713,6 +1832,11 @@
         pointer-events: none !important;
         user-select: none !important;
       }
+      .${PANEL_GONE_CLASS} {
+        display: none !important;
+        pointer-events: none !important;
+        user-select: none !important;
+      }
       .${NEXT_PAGE_PANEL_CLASS} {
         display: flex;
         flex-direction: column;
@@ -1851,6 +1975,7 @@
   }
 
   function initCartClickTracking() {
+    if (!featureEnabled('cartEstimator')) return;
     if (!globalThis.CartEstimator || initCartClickTracking._wired) return;
     initCartClickTracking._wired = true;
 
@@ -1867,6 +1992,7 @@
   }
 
   function shouldShowSellerCartUi() {
+    if (!featureEnabled('cartEstimator')) return false;
     if (!globalThis.CartEstimator) return false;
     if (isSellerPage()) return true;
     if (isSearchPage() && CartEstimator.getSellerFromPage()) return true;
@@ -1956,7 +2082,7 @@
     tiles = tiles || findSearchCardTiles();
     document.querySelectorAll('[' + TILE_ATTR + ']').forEach((panel) => {
       if (panel.id === NEXT_PAGE_PANEL_ID) return;
-      panel.classList.toggle(PANEL_HIDDEN_CLASS, !isPanelVisible(panel));
+      applyPanelVisibilityClasses(panel, !isPanelVisible(panel));
     });
     applyGridLayout(tiles);
   }
@@ -2046,7 +2172,44 @@
     });
   }
 
+  function updateChipCount(chip, count, suffix) {
+    if (!chip) return;
+    chip.textContent = count + ' ' + suffix;
+  }
+
+  function updateSearchSummaryInPlace(summary, stats) {
+    const showCollection = stats.hasCollection !== false;
+    const collectionRow = summary.querySelector('.mtg-summary-section--collection .mtg-summary-chips');
+    if (collectionRow && showCollection) {
+      updateChipCount(collectionRow.querySelector('[data-mtg-filter="owned"]'), stats.owned, 'owned');
+      const orderedChip = collectionRow.querySelector('[data-mtg-filter="ordered"]');
+      if (stats.ordered && orderedChip) {
+        updateChipCount(orderedChip, stats.ordered, 'ordered');
+      }
+      updateChipCount(collectionRow.querySelector('[data-mtg-filter="missing"]'), stats.missing, 'missing');
+      updateChipCount(collectionRow.querySelector('[data-mtg-filter="total"]'), stats.total, 'cards');
+    }
+    updateSummaryDealStat(stats.deals, stats.steals, stats.budget, stats.tierCounts);
+    updateSummaryPriceTierStats(stats.tierCounts);
+    const note = summary.querySelector('.mtg-summary-note');
+    if (note) note.textContent = getFilterNoteText();
+    updateSummaryChipStates();
+    ensureSellerCartUi();
+  }
+
   function injectSearchSummary(stats) {
+    if (!displayEnabled('showGridSummary')) {
+      removeSearchSummary();
+      return;
+    }
+
+    const existing = document.getElementById(SUMMARY_ID);
+    const mode = stats.hasCollection !== false ? 'collection' : 'price';
+    if (existing && existing.getAttribute('data-mtg-summary-mode') === mode) {
+      updateSearchSummaryInPlace(existing, stats);
+      return;
+    }
+
     beginOverlayUpdate();
     removeSearchSummary();
 
@@ -2067,21 +2230,28 @@
 
     const summary = document.createElement('div');
     summary.id = SUMMARY_ID;
+    summary.setAttribute('data-mtg-summary-mode', mode);
 
     let collectionSection = '';
     if (showCollection) {
       collectionSection =
         '<div class="mtg-summary-section mtg-summary-section--collection">' +
         '<div class="mtg-summary-chips">' +
-        '<button type="button" class="mtg-chip mtg-chip-owned mtg-chip-active" data-mtg-filter="owned" aria-pressed="true">' +
+        '<button type="button" class="mtg-chip mtg-chip-owned mtg-chip-active" data-mtg-filter="owned" aria-pressed="true" aria-label="Owned: ' +
+        stats.owned +
+        ' owned">' +
         stats.owned +
         ' owned</button>' +
         (stats.ordered
-          ? '<button type="button" class="mtg-chip mtg-chip-ordered mtg-chip-active" data-mtg-filter="ordered" aria-pressed="true">' +
+          ? '<button type="button" class="mtg-chip mtg-chip-ordered mtg-chip-active" data-mtg-filter="ordered" aria-pressed="true" aria-label="Ordered: ' +
+            stats.ordered +
+            ' ordered">' +
             stats.ordered +
             ' ordered</button>'
           : '') +
-        '<button type="button" class="mtg-chip mtg-chip-missing mtg-chip-active" data-mtg-filter="missing" aria-pressed="true">' +
+        '<button type="button" class="mtg-chip mtg-chip-missing mtg-chip-active" data-mtg-filter="missing" aria-pressed="true" aria-label="Missing: ' +
+        stats.missing +
+        ' missing">' +
         stats.missing +
         ' missing</button>' +
         buildBargainChipsHtml(stats) +
@@ -2138,6 +2308,7 @@
         MISSING_CLASS,
         ORDERED_CLASS,
         PANEL_HIDDEN_CLASS,
+        PANEL_GONE_CLASS,
         PANEL_BUDGET_STEAL_CLASS
       );
       panel.removeAttribute('data-mtg-owned-count');
@@ -2179,6 +2350,10 @@
         return;
       }
 
+      if (!featureEnabled('collectionOverlay') && !featureEnabled('priceBadges')) {
+        return;
+      }
+
       const tiles = findSearchCardTiles();
       if (!tiles.length) return;
 
@@ -2197,9 +2372,7 @@
 
       await refreshPriceDealPreset();
 
-      const storage = await chrome.storage.local.get(['myCollection', 'pendingOrders']);
-      const collection = storage.myCollection || {};
-      const pendingOrders = storage.pendingOrders || {};
+      const { collection, pendingOrders } = await loadCollectionData();
       const hasCollection = Object.keys(collection).length > 0 || Object.keys(pendingOrders).length > 0;
 
       ensureGridStyles();
@@ -2221,7 +2394,7 @@
           applyPriceBadge(panel);
         }
 
-        if (hasCollection && (needsRecolor || gridChanged)) {
+        if (hasCollection && featureEnabled('collectionOverlay') && (needsRecolor || gridChanged)) {
           const status = resolveCardStatus(
             collection,
             pendingOrders,
@@ -2258,10 +2431,12 @@
         showBargainFilters: hasPriceTiers || deals > 0 || steals > 0 || budget > 0
       };
 
-      if (hasCollection && (needsRecolor || gridChanged)) {
+      if (!displayEnabled('showGridSummary')) {
+        removeSearchSummary();
+      } else if (hasCollection && featureEnabled('collectionOverlay') && (needsRecolor || gridChanged)) {
         injectSearchSummary(summaryStats);
       } else if (!hasCollection) {
-        if (deals > 0 || steals > 0 || budget > 0 || hasPriceTiers) {
+        if (featureEnabled('priceBadges') && (deals > 0 || steals > 0 || budget > 0 || hasPriceTiers)) {
           injectSearchSummary(summaryStats);
         } else {
           removeSearchSummary();
@@ -2276,7 +2451,7 @@
       ensureSellerCartUi();
       lastGridSignature = signature;
     } catch (err) {
-      console.warn('[MTG Overlay] Search grid coloring failed:', err);
+      console.warn('[ManaMatch] Search grid coloring failed:', err);
     }
   }
 
@@ -2288,6 +2463,7 @@
   function createBadgeElement(variant) {
     const badge = document.createElement('div');
     badge.id = BADGE_ID;
+    badge.setAttribute('role', 'status');
     badge.style.cssText = [
       'display: flex',
       'align-items: center',
@@ -2314,6 +2490,14 @@
   // --- Product page: inject ownership badge below title ---
   async function injectBadge() {
     if (!isProductPage()) return;
+
+    if (!featureEnabled('collectionOverlay') && !featureEnabled('priceBadges')) {
+      removeExistingBadge();
+      if (shouldShowSellerCartUi()) {
+        await ensureSellerCartUi();
+      }
+      return;
+    }
 
     try {
       await refreshPriceDealPreset();
@@ -2358,9 +2542,7 @@
         return;
       }
 
-      const storage = await chrome.storage.local.get(['myCollection', 'pendingOrders']);
-      const collection = storage.myCollection || {};
-      const pendingOrders = storage.pendingOrders || {};
+      const { collection, pendingOrders } = await loadCollectionData();
       const hasCollection = Object.keys(collection).length > 0;
       const hasPending = Object.keys(pendingOrders).length > 0;
 
@@ -2369,7 +2551,7 @@
       let variant = 'info';
       let message = '';
 
-      if (hasCollection || hasPending) {
+      if (featureEnabled('collectionOverlay') && (hasCollection || hasPending)) {
         const ownedCount = lookupCollectionCount(collection, rawCardName, setCode);
 
         if (ownedCount > 0) {
@@ -2391,10 +2573,20 @@
             message = '\u26A0 Missing: You do not own any copies from this set yet!';
           }
         }
-      } else if (prices) {
+      } else if (prices && featureEnabled('priceBadges')) {
         message = 'Market price comparison for this listing.';
+      } else if (!featureEnabled('collectionOverlay')) {
+        message = '';
       } else {
         message = 'Import your ManaBox CSV in extension options to see ownership status.';
+      }
+
+      if (!message && !prices) {
+        removeExistingBadge();
+        if (shouldShowSellerCartUi()) {
+          await ensureSellerCartUi(titleEl);
+        }
+        return;
       }
 
       const inCartOverride = await getInCartBadgeOverride(variant);
@@ -2404,6 +2596,7 @@
       }
 
       const badge = createBadgeElement(variant);
+      badge.setAttribute('aria-label', message);
       badge.querySelector('.mtg-collection-badge__text').textContent = message;
       appendProductPriceToBadge(badge, prices);
 
@@ -2428,7 +2621,7 @@
         await ensureSellerCartUi(titleEl);
       }
     } catch (err) {
-      console.warn('[MTG Overlay] Badge injection failed:', err);
+      console.warn('[ManaMatch] Badge injection failed:', err);
     }
   }
 
@@ -2484,25 +2677,35 @@
   }
 
   async function runPageUpdate() {
-    if (isProductPage()) {
-      if (!isSellerProductPage()) {
-        removeSearchSummary();
-        clearGridColors();
-      }
-      if (shouldShowSellerCartUi()) {
+    if (pageUpdateInFlight) return pageUpdateInFlight;
+
+    pageUpdateInFlight = (async () => {
+      if (isProductPage()) {
+        if (!isSellerProductPage()) {
+          removeSearchSummary();
+          clearGridColors();
+        }
+        if (shouldShowSellerCartUi()) {
+          initCartClickTracking();
+          await ensureSellerCartUi();
+        }
+        try {
+          await injectBadge();
+        } catch (err) {
+          console.warn('[ManaMatch] Badge injection failed:', err);
+        }
+      } else if (isGridPage()) {
         initCartClickTracking();
-        await ensureSellerCartUi();
+        removeExistingBadge();
+        lastInjectedKey = null;
+        await colorSearchGrid();
       }
-      try {
-        await injectBadge();
-      } catch (err) {
-        console.warn('[MTG Overlay] Badge injection failed:', err);
-      }
-    } else if (isGridPage()) {
-      initCartClickTracking();
-      removeExistingBadge();
-      lastInjectedKey = null;
-      colorSearchGrid();
+    })();
+
+    try {
+      await pageUpdateInFlight;
+    } finally {
+      pageUpdateInFlight = null;
     }
   }
 
@@ -2555,9 +2758,7 @@
     lastInjectedKey = null;
     lastProductPriceKey = null;
     lastGridSignature = '';
-    panelFilters.owned = true;
-    panelFilters.ordered = true;
-    panelFilters.missing = true;
+    applyDefaultFiltersFromSettings();
     clearBargainModeFilters();
     resetPriceTierFilters();
     removeExistingBadge();
@@ -2580,9 +2781,11 @@
     window.addEventListener('popstate', onNavigation);
   }
 
-  refreshPriceDealPreset().then(() => {
-    scheduleUpdate();
-    startRetryLoop();
+  refreshExtensionSettings().then(() => {
+    refreshPriceDealPreset().then(() => {
+      scheduleUpdate();
+      startRetryLoop();
+    });
   });
   hookHistory();
 
@@ -2590,8 +2793,22 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
 
+      if (changes.extensionSettings) {
+        extensionSettings = ExtensionSettings.mergeSettings(changes.extensionSettings.newValue);
+        globalThis.__mtgExtensionSettings = extensionSettings;
+        cachedPriceDealPreset = extensionSettings.dealPreset || 'balanced';
+        applyDefaultFiltersFromSettings();
+        ensureGridStyles();
+        scheduleUpdate();
+      }
+
       if (changes.priceDealPreset) {
         cachedPriceDealPreset = changes.priceDealPreset.newValue || 'balanced';
+        scheduleUpdate();
+      }
+
+      if (changes.myCollection || changes.pendingOrders) {
+        invalidateCollectionCache();
         scheduleUpdate();
       }
 
@@ -2611,26 +2828,48 @@
     refreshBadgeCartStatus().catch(() => {});
   };
 
+  function findObserverRoot() {
+    return (
+      document.querySelector('[class*="search-results"]') ||
+      document.querySelector('[class*="SearchResults"]') ||
+      document.querySelector('main') ||
+      document.querySelector('#app') ||
+      document.body
+    );
+  }
+
+  function startMutationObserver() {
+    const root = findObserverRoot();
+    if (!root) return;
+    if (root === document.body && !observerRootLogged) {
+      observerRootLogged = true;
+      console.info('[ManaMatch] Observing document.body (no narrower TCGplayer root found).');
+    }
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [
+        'class',
+        'style',
+        'title',
+        'data-mtg-status',
+        'data-mtg-href',
+        'data-mtg-price-key',
+        'aria-pressed',
+        'aria-hidden'
+      ]
+    });
+  }
+
   const observer = new MutationObserver((mutations) => {
     if (shouldIgnoreMutations(mutations)) return;
     scheduleUpdate();
   });
 
   if (document.body) {
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['class', 'style', 'title', 'data-mtg-status', 'data-mtg-href', 'data-mtg-price-key', 'aria-pressed', 'aria-hidden']
-    });
+    startMutationObserver();
   } else {
-    document.addEventListener('DOMContentLoaded', () => {
-      observer.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['class', 'style', 'title', 'data-mtg-status', 'data-mtg-href', 'data-mtg-price-key', 'aria-pressed', 'aria-hidden']
-      });
-    });
+    document.addEventListener('DOMContentLoaded', startMutationObserver, { once: true });
   }
 })();

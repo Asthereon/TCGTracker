@@ -103,6 +103,19 @@
 
   /** Main entry: classify a listing from market and lowest prices. */
   function computeDealInfo(marketPrice, lowestPrice, preset) {
+    if (!Number.isFinite(marketPrice) || marketPrice <= 0) {
+      return buildDealResult(
+        'price-fair',
+        'fair',
+        0,
+        0,
+        0,
+        formatDealMoney(0),
+        marketPrice || 0,
+        lowestPrice || 0
+      );
+    }
+
     const diffPct = ((lowestPrice - marketPrice) / marketPrice) * 100;
     const discountPct = -diffPct;
     const saveAbs = marketPrice - lowestPrice;
@@ -178,7 +191,7 @@
     return tier === 'good' || tier === 'steal';
   }
 
-  const BUDGET_CEILING = {
+  const BUDGET_CEILING = globalThis.ManaMatchShared?.DEFAULT_BUDGET_CEILINGS || {
     mythic: 0.25,
     rare: 0.25,
     uncommon: 0.1,
@@ -201,8 +214,11 @@
   }
 
   function getBudgetCeiling(rarity) {
+    const ceilings = globalThis.__mtgExtensionSettings?.budgetCeilings;
+    const map = ceilings && typeof ceilings === 'object' ? ceilings : BUDGET_CEILING;
     const key = normalizeRarityKey(rarity);
-    return key ? BUDGET_CEILING[key] : null;
+    const value = key ? map[key] : null;
+    return value === undefined || value === null ? null : value;
   }
 
   function qualifiesForBudget(lowestPrice, rarity) {
@@ -212,9 +228,10 @@
   }
 
   function getBudgetFilterTitle() {
+    const c = globalThis.__mtgExtensionSettings?.budgetCeilings || BUDGET_CEILING;
     return (
       'Missing cards that are deals or steals under rarity budget: ' +
-      'M/R ≤ $0.25, Uncommon/Token ≤ $0.10, Common/Land ≤ $0.05'
+      'M/R ≤ $' + c.mythic + ', Uncommon/Token ≤ $' + c.uncommon + ', Common/Land ≤ $' + c.common
     );
   }
 

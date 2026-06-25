@@ -1,87 +1,91 @@
-# MTG Collection Overlay
+# ManaMatch
 
-A Chrome extension (Manifest V3) that enhances [TCGplayer](https://www.tcgplayer.com) for Magic: The Gathering buyers. It cross-references your **ManaBox** collection against live listings, highlights deals, tracks seller cart totals toward free shipping, and helps you scan order history for cards still in transit.
+Match your MTG collection, deals, and cart on [TCGplayer](https://www.tcgplayer.com). A Chrome extension (Manifest V3) for Magic: The Gathering buyers — import a collection CSV, see what you own, spot deals, track seller cart totals toward free shipping, and scan order history for cards in transit.
 
 ## Features
 
 ### Collection overlay
-- Import a ManaBox collection CSV in the extension options page.
+- Import a ManaBox (or compatible) collection CSV in the extension options page.
 - **Product pages** show an ownership badge: Owned (green), Ordered (yellow), or Missing (red).
-- **Search and seller inventory grids** color each card tile and show count badges (e.g. ×3 owned, NEED).
-- Filter chips above the grid let you show/hide owned, ordered, missing, deal tiers, steals, and budget picks.
-- Visible tiles are moved to the **front of the grid**; hidden tiles fade out but stay in place.
-- A **Next page** tile appears after the last visible card when pagination exists.
+- **Search and seller inventory grids** color each card tile and show count badges.
+- Filter chips above the grid; visible tiles can move to the front; optional next-page shortcut tile.
 
 ### Price ratings
-- Compares lowest listing vs. market price on product and grid tiles.
-- Tiers: OVER, FAIR, OK, GOOD, STEAL (configurable preset: Balanced, Strict, Bulk buyer).
-- Budget-star highlight for cheap missing cards that are also good deals.
+- Compares lowest listing vs. market price (OVER / FAIR / OK / GOOD / STEAL).
+- Presets: Balanced, Strict, Bulk buyer.
 
 ### Pending orders
-- On TCGplayer **order history**, scan visible orders into a temporary “ordered but not owned” list (yellow badges).
+- Scan TCGplayer **order history** into a temporary “ordered but not owned” list.
 
 ### Seller cart estimator
-- Syncs per-seller **item totals** (not order total with shipping) from the cart page.
-- Shows free-shipping progress on seller inventory, seller product pages, and filtered search.
-- Estimates increment when you click **Add to Cart** on seller pages.
-- Gray “in cart with this seller” badge on a product only when that **specific product ID** is in the synced cart.
+- Per-seller **item totals** from the cart page; free-shipping progress on seller pages.
 
 ## Installation (developer)
 
 1. Clone this repo.
-2. Open `chrome://extensions`.
-3. Enable **Developer mode**.
-4. Click **Load unpacked** and select this folder.
-5. Open extension **Options** and import your ManaBox CSV.
+2. Run `npm install` and `npm run build` (outputs `dist/` bundles and `icons/`).
+3. Open `chrome://extensions` → **Developer mode** → **Load unpacked** → select this folder.
+4. Open extension **Options** — import CSV and adjust preferences.
 
-After code changes, click **Reload** on the extension card and refresh any open TCGplayer tabs.
+Reload the extension and refresh TCGplayer tabs after updates.
 
-## Options page
+## Development
+
+| Command | Purpose |
+|---------|---------|
+| `npm run build` | Generate icons, bundle `src/` → `dist/` |
+| `npm run watch` | Rebuild on file changes |
+| `npm test` | Vitest unit tests (`src/lib/`) |
+| `npm run lint` | ESLint on `src/lib` and `tests/` |
+
+Content script sources are split under `src/content/modules/` and concatenated at build time (see `esbuild.config.mjs`).
+
+## Configurable preferences
+
+Open **Options → Display & behavior** to control:
+
+| Category | Examples |
+|----------|----------|
+| **Features** | Collection overlay, price badges, cart estimator, grid reorder, next-page tile, order scanner |
+| **Display** | Grid summary bar, price on product badge, fade vs hide filtered tiles |
+| **Default filters** | Which owned / missing / deal filters start enabled on new pages |
+| **Colors** | Owned, missing, and ordered tile colors |
+| **Budget ceilings** | Max price per rarity for “budget deal” highlights |
+
+Also: deal rating preset, free-shipping minimum, cart estimate reset.
+
+Settings are stored in `chrome.storage.local` under `extensionSettings` (see [AGENTS.md](./AGENTS.md)).
+
+## Options page — data
 
 | Setting | Purpose |
 |--------|---------|
-| ManaBox CSV import | Builds `myCollection` in `chrome.storage.local` |
-| Clear collection | Removes imported collection data |
-| Clear ordered list | Removes `pendingOrders` |
-| Deal rating preset | `balanced`, `strict`, or `bulk` |
-| Free shipping minimum | Default $5; used for progress bars |
-| Reset cart estimates | Clears all `sellerCartTotals` |
+| ManaBox CSV import | Builds `myCollection` |
+| Display & behavior | `extensionSettings` |
+| Deal rating preset | `extensionSettings.dealPreset` (migrated from legacy `priceDealPreset`) |
+| Free shipping minimum | `cartEstimatorSettings` |
 
 ## Project layout
 
-| File | Role |
+| Path | Role |
 |------|------|
-| `manifest.json` | MV3 entry, content script routes, permissions |
-| `content.js` | Main overlay: badges, grid coloring, filters, layout |
-| `cart_estimator.js` | Cart sync, seller detection, free-shipping UI |
-| `cart_hook_page.js` | MAIN-world fetch/XHR hook on cart page (API capture) |
-| `deal_tiers.js` | Price tier math and budget rules |
-| `sets_map.js` | Set name ↔ set code map + `resolveSetCode` |
-| `options.html` / `options.js` | Settings and CSV import UI |
-| `orders.js` | Order history scan UI |
-
-See **[AGENTS.md](./AGENTS.md)** for architecture, storage keys, fragile DOM selectors, and debugging guidance when TCGplayer changes their site.
+| `src/entries/` | esbuild entry points |
+| `src/content/modules/` | Logical content script sections (concatenated at build) |
+| `src/lib/` | Shared pure functions (unit-tested) |
+| `dist/` | Built scripts loaded by `manifest.json` |
+| `extension_settings.js` | Shared preferences schema (source; also in `src/entries/`) |
+| `background.js` | MV3 service worker (opens options on first install) |
 
 ## Storage keys (`chrome.storage.local`)
 
 | Key | Contents |
 |-----|----------|
+| `extensionSettings` | Feature toggles, colors, default filters, budget ceilings, `dealPreset` |
 | `myCollection` | `{ "cardname \| setcode": quantity }` |
-| `pendingOrders` | Same shape; cards ordered but not in collection |
-| `pendingOrdersMeta` | Scan metadata |
-| `collectionMeta` | Import stats |
-| `priceDealPreset` | `balanced` \| `strict` \| `bulk` |
-| `sellerCartTotals` | Per-seller cart entries (subtotal, itemCount, productIds, …) |
+| `pendingOrders` | Ordered-but-not-owned entries |
+| `sellerCartTotals` | Per-seller cart entries |
 | `cartEstimatorSettings` | `{ freeShippingMin: 5 }` |
 
-## Supported TCGplayer URLs
+## Related docs
 
-- `/product/*` — standard product pages
-- `/search/*` — set/search results
-- `/sellers/*` — seller inventory and seller-specific product pages
-- `/cart*` — cart sync panel
-- `/myaccount/orderhistory*` — order scan
-
-## License
-
-Private / personal project unless otherwise noted by the repository owner.
+- [AGENTS.md](./AGENTS.md) — architecture and TCGplayer breakage guide for maintainers
